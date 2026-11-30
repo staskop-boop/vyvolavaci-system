@@ -100,6 +100,7 @@ function open(file = config.dbFile) {
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
   migrate(db);
+  try { jednorazoveVyradenia(db); } catch (e) { console.error('⚠ Jednorazové vyradenie zo štatistík zlyhalo:', e.message); }
   try { ostryStart(db, file); } catch (e) { console.error('⚠ Vymazanie údajov spred ostrej prevádzky zlyhalo – nič sa nezmazalo:', e.message); }
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
   return db;
@@ -143,6 +144,33 @@ function ostryStart(db, file, cutoff = OSTRY_START) {
   return { deleted: n, backup: zaloha };
 }
 
+/**
+ * 2026-11-30 (Pali): jednorazové vyradenie konkrétnych pacientov z časových štatistík (bez mazania – len príznak stats_off
+ * a udalosť v histórii). Pacientka č. 4 (Ambulancia č. 1, Kontrola varixy, termín 9:45) šla pred zákrokom von počkať,
+ * aby sa stihol ďalší pacient – jej čakanie by skreslilo štatistiky. Každá položka sa vykoná len raz (kľúč v settings).
+ */
+const JEDNORAZOVE_VYRADENIA = [
+  { key: 'statsOff:2026-11-30#4', day: '2026-11-30', code: '4', type: 'Kontrola varixy', reason: 'zakrok' },
+];
+function jednorazoveVyradenia(db) {
+  for (const v of JEDNORAZOVE_VYRADENIA) {
+    if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(v.key)) continue;
+    const rows = db.prepare('SELECT id FROM tickets WHERE day = ? AND code = ? AND patient_type = ?').all(v.day, v.code, v.type);
+    let done = 0;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (rows.length === 1) {
+        const at = new Date().toISOString();
+        done = db.prepare('UPDATE tickets SET stats_off = ?, version = version + 1 WHERE id = ? AND stats_off IS NULL').run(v.reason, rows[0].id).changes;
+        if (done) db.prepare("INSERT INTO ticket_events (ticket_id, type, at, note) VALUES (?, 'stats_off', ?, ?)").run(rows[0].id, at, v.reason + ': na žiadosť správcu');
+      }
+      db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(v.key, JSON.stringify({ at: new Date().toISOString(), found: rows.length, marked: done }));
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+    if (done) console.log(`Vyradené zo štatistík: ${v.day} č. ${v.code} (${v.reason}).`);
+  }
+}
+
 /** v2: plánovaný čas vyšetrenia a zdroj čísla (tablet / kartička od sestry). Bezpečné aj pri opakovanom spustení. */
 function migrate(db) {
   const cols = db.prepare('PRAGMA table_info(tickets)').all().map((c) => c.name);
@@ -161,6 +189,8 @@ function migrate(db) {
   if (!cols.includes('final_at')) db.exec('ALTER TABLE tickets ADD COLUMN final_at TEXT');
   if (!cols.includes('to_doctor_at')) db.exec('ALTER TABLE tickets ADD COLUMN to_doctor_at TEXT');
   if (!cols.includes('home_room_id')) db.exec('ALTER TABLE tickets ADD COLUMN home_room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL');
+  // 2026-11-30 (Pali): pacient mimo časových štatistík (napr. odložený – čaká na zákrok); hodnota = dôvod, NULL = počíta sa
+  if (!cols.includes('stats_off')) db.exec('ALTER TABLE tickets ADD COLUMN stats_off TEXT');
   // v2.2: smer k ambulancii zo stredu čakárne (šípka na TV): right | left | straight | ''
   const rcols = db.prepare('PRAGMA table_info(rooms)').all().map((c) => c.name);
   if (!rcols.includes('direction')) {

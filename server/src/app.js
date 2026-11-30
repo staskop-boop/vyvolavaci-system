@@ -177,6 +177,8 @@ function createServer(opts = {}) {
   app.post('/api/staff/tickets/:id/to-doctor', requireNurse, (req, res) => res.json(store.sendToDoctor(id(req), req.user.id, !!req.body?.direct)));
   app.post('/api/staff/tickets/:id/recall', requireStaff, (req, res) => res.json(store.recall(id(req), req.body?.roomId, req.user.id)));
   app.post('/api/staff/tickets/:id/done', requireStaff, (req, res) => res.json(store.done(id(req), req.user.id, req.body?.reason, req.body?.reasonText)));
+  // 2026-11-30 (Pali): odložený pacient / vyradenie z časových štatistík (a späť)
+  app.post('/api/staff/tickets/:id/stats-off', requireStaff, (req, res) => res.json(store.setStatsOff(id(req), req.body || {}, req.user.id)));
   app.post('/api/staff/tickets/:id/absent', requireStaff, (req, res) => res.json(store.absent(id(req), req.user.id)));
   app.post('/api/staff/tickets/:id/requeue', requireStaff, (req, res) => res.json(store.requeue(id(req), req.user.id)));
   app.post('/api/staff/tickets/:id/reprint', requireNurse, wrap(async (req, res) => res.json(await store.reprint(id(req), req.user.id))));

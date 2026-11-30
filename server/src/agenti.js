@@ -98,7 +98,7 @@ function agentPriebeh({ typy, spolu }) {
 function agentRozvrh({ db, from, to }) {
   const rows = db.prepare(`SELECT t.id, t.planned_at, t.created_at, MIN(e.at) AS vstup FROM tickets t
     JOIN ticket_events e ON e.ticket_id = t.id AND e.type IN ('call','recall') AND (e.stage IS NULL OR e.stage IN ('nurse','doctor'))
-    WHERE t.day BETWEEN ? AND ? AND t.planned_at IS NOT NULL GROUP BY t.id`).all(from, to);
+    WHERE t.day BETWEEN ? AND ? AND t.planned_at IS NOT NULL AND t.stats_off IS NULL GROUP BY t.id`).all(from, to);
   const byH = new Map();
   for (const r of rows) {
     const d = (Date.parse(r.vstup) - Math.max(Date.parse(r.planned_at), Date.parse(r.created_at) || 0)) / 60000;

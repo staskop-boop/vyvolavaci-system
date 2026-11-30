@@ -507,6 +507,45 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     assert.equal(fixed.roomName, 'Ambulancia č. 2'); assert.equal(fixed.status, 'done');
     ok('zmena ambulancie pacienta u lekára (do radu lekára inej ambulancie) aj oprava ukončeného');
 
+    // 11e0. 2026-11-30 (Pali): pacientka ide pred zákrokom von počkať – „⏸ Odložiť“ (bez vracania k sestre, mimo štatistík)
+    await A.click('.tab[data-view=queue]');
+    const to1 = (await kiosk()).ticket.code, to2 = (await kiosk()).ticket.code;
+    for (const c of [to1, to2]) {
+      await row(A, 'tbl-waiting', c).getByRole('button', { name: /^Vyvolať/ }).click();
+      if (await A.locator('#m-ok').count()) await A.click('#m-ok');
+      await row(A, 'tbl-called', c).getByRole('button', { name: '→ K lekárovi' }).click();
+      await row(A, 'tbl-doctor', c).waitFor();
+    }
+    await row(A, 'tbl-doctor', to1).getByRole('button', { name: 'Odložiť' }).click();
+    await A.locator('.modal', { hasText: 'Odložený – čaká na zákrok' }).waitFor();
+    assert.ok(await A.locator('input[name="m-off"][value="zakrok"]').isChecked(), 'predvolený dôvod je zákrok');
+    await shot(A, '28-odlozit-dialog');
+    await A.click('#m-ok');
+    await toastWith(A, /odložený/);
+    await row(A, 'tbl-doctor', to1).locator('.off-pill', { hasText: 'zákrok' }).waitFor();
+    await row(A, 'tbl-doctor', to1).locator('.wait-pill.off').waitFor();
+    const docCodes = await A.locator('#tbl-doctor tr[data-ticket] td.code').allInnerTexts();
+    assert.ok(docCodes.indexOf(to1) > docCodes.indexOf(to2), 'odložená je v rade na konci: ' + docCodes.join(','));
+    assert.deepEqual((await display()).rooms.find((r) => r.name === 'Ambulancia č. 1').doctorQueue.slice(-2), [to2, to1]);
+    await shot(A, '28-odlozena-v-rade');
+    // späť do štatistík a znova odložiť
+    await row(A, 'tbl-doctor', to1).getByRole('button', { name: '▶ Do štatistík' }).click();
+    await A.click('#m-ok');
+    await row(A, 'tbl-doctor', to1).getByRole('button', { name: 'Odložiť' }).waitFor();
+    await row(A, 'tbl-doctor', to1).getByRole('button', { name: 'Odložiť' }).click();
+    await A.click('#m-ok');
+    await row(A, 'tbl-doctor', to1).locator('.off-pill').waitFor();
+    for (const c of [to2, to1]) {
+      await row(A, 'tbl-doctor', c).getByRole('button', { name: /Vyvolať k lekárovi/ }).click();
+      if (await A.locator('#m-ok').count()) await A.click('#m-ok');
+      await row(A, 'tbl-called', c).getByRole('button', { name: /K sestre na ukončenie/ }).click();
+      await row(A, 'tbl-called', c).getByRole('button', { name: /Ukončený/ }).click();
+      await row(A, 'tbl-finished', c).waitFor();
+    }
+    await row(A, 'tbl-finished', to1).locator('.off-pill').waitFor();
+    await row(A, 'tbl-finished', to2).getByRole('button', { name: /Mimo štatistík/ }).waitFor();
+    ok('odložený pacient (čaká na zákrok): mimo štatistík, v rade na konci, dá sa vrátiť');
+
     // 11e. 2026-11-23 (Pali): priebežné štatistiky – dnešok sa obnovuje sám, bez klikania
     await A.click('.tab[data-view=stats]');
     await A.click('#stats-form [data-range="0"]');
