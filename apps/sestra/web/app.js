@@ -1633,10 +1633,10 @@
     const today = (S.staff && S.staff.day) || isoDay(new Date());
     const d0 = new Date(today + 'T12:00:00'); d0.setDate(d0.getDate() - 59);
     const from = isoDay(d0) < '2026-11-23' ? '2026-11-23' : isoDay(d0);
-    let a, services, stats, report, teams, bot;
+    let a, services, stats, report, teams, bot, dz;
     try {
-      [a, services, stats, teams, bot] = await Promise.all([api('/api/admin/agents'), api('/api/admin/services').then((r) => r.services),
-        api(`/api/admin/stats?from=${from}&to=${today}&groupBy=type`), api('/api/admin/agents/teams'), api('/api/admin/agents/teams-bot')]);
+      [a, services, stats, teams, bot, dz] = await Promise.all([api('/api/admin/agents'), api('/api/admin/services').then((r) => r.services),
+        api(`/api/admin/stats?from=${from}&to=${today}&groupBy=type`), api('/api/admin/agents/teams'), api('/api/admin/agents/teams-bot'), api('/api/admin/agents/dozor')]);
       report = reportId && reportId !== (a.latest && a.latest.id) ? (await api(`/api/admin/agents/reports/${reportId}`)).report : a.latest;
     } catch (e) { handleError(e); $view.innerHTML = `<div class="alert alert-danger"><div class="grow">${esc(e.message)}</div></div>`; return; }
     if (S.view !== 'agents') return;
@@ -1676,6 +1676,14 @@
         ${navrhy.length ? navrhy.map(item).join('') : `<div class="empty">Žiadny návrh na zmenu. ${report.summary.includes('skoro') ? `Návrh príde, keď bude mať služba aspoň ${a.minN} ukončených návštev so zadanou službou.` : 'Plánované časy zodpovedajú skutočnosti.'}</div>`}
       </section>
       <section class="card stack"><h2>Ďalšie zistenia agentov</h2>${ostatne.length ? ostatne.map(item).join('') : '<div class="empty">Bez ďalších zistení.</div>'}</section>` : ''}
+      <section class="card stack" id="sec-dozor"><h2>Priebežný dozor prevádzky</h2>
+        <p class="hint">Agent dozoru počas ordinačných hodín (${esc(dz.hours)}) každých 5 minút sleduje čakanie k sestre, rad u lekára, nečinné ambulancie,
+          zabudnuté ukončenia a pripojenie TV a tabletu. Pri probléme hneď pošle do Teams upozornenie s odporúčaním – ten istý problém najviac raz za hodinu.
+          Nič sám nemení.${dz.teams ? '' : ' <b>Teams nie je nastavené – upozornenia uvidíte len tu.</b>'}</p>
+        <label class="row" style="gap:8px;align-items:center"><input type="checkbox" id="dozor-on" ${dz.enabled ? 'checked' : ''} style="width:20px;height:20px"> Dozor zapnutý</label>
+        ${dz.today.length ? `<ul class="agent-list" id="dozor-list">${dz.today.map((u) => `<li><b>${esc(fmtTime(u.at))} ⚠ ${esc(u.title)}</b><div class="hint">${esc(u.text)}</div></li>`).join('')}</ul>`
+          : '<div class="empty">Dnes zatiaľ bez upozornení.</div>'}
+      </section>
       <section class="card stack" id="sec-days"><h2>Dni s meškaním – príčiny</h2>
         <p class="hint">Keď v niektorý deň výrazne meškáme, agent dní zistí, či pacienti prišli neskoro (vonkajšia príčina, napr. vlaky) alebo čakali až u nás.
           Príčinu zapíšte – deň s vonkajšou príčinou sa nepočíta do vyhodnotenia rozvrhu a agenti v Teams o ňom vedia. Zapísať sa dá aj hneď v ten deň.</p>
@@ -1743,6 +1751,10 @@
         b.dataset.do === 'apply' ? `${f.service}: plánovaný čas je ${f.action.to} min.` : 'Návrh odmietnutý.');
       if (r) renderAgents();
     }; });
+    document.getElementById('dozor-on').onchange = async (e) => {
+      const r = await act(() => api('/api/admin/agents/dozor', { method: 'PUT', body: { enabled: e.target.checked } }), e.target.checked ? 'Dozor prevádzky zapnutý.' : 'Dozor prevádzky vypnutý.');
+      if (r) renderAgents(report && report.id);
+    };
     $view.querySelectorAll('form.day-cause').forEach((fm) => { fm.onsubmit = async (e) => {
       e.preventDefault();
       const day = fm.closest('#dc-new') ? document.getElementById('dc-day').value : fm.dataset.causeDay;

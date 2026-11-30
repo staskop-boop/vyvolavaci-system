@@ -763,6 +763,7 @@
   checkBoot(); setInterval(checkBoot, 60_000);
 
   AdNa.connect('display', {
+    device: 'tv',
     onStatus: (s) => setOnline(s === 'online'),
     onMessage: (m) => {
       health.lastMessageAt = Date.now();

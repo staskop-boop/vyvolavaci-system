@@ -89,6 +89,17 @@ CREATE TABLE IF NOT EXISTS agent_reports (
   summary    TEXT NOT NULL,
   findings   TEXT NOT NULL
 );
+-- 2026-11-30 (Pali): upozornenia agenta dozoru prevádzky (živý stav počas dňa) – len počty a ambulancie, nič o pacientoch
+CREATE TABLE IF NOT EXISTS agent_alerts (
+  id    INTEGER PRIMARY KEY AUTOINCREMENT,
+  at    TEXT NOT NULL,
+  day   TEXT NOT NULL,
+  kind  TEXT NOT NULL,
+  key   TEXT NOT NULL,
+  title TEXT NOT NULL,
+  text  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_alerts_key ON agent_alerts(key, id);
 -- 2026-11-30 (Pali): príčina dňa s výrazným meškaním (napr. meškali vlaky) – takýto deň neskresľuje vyhodnotenie rozvrhu
 CREATE TABLE IF NOT EXISTS day_causes (
   day        TEXT PRIMARY KEY,
