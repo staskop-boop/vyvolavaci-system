@@ -5,7 +5,7 @@
  * Teams „odchádzajúci webhook“ (tím → Spravovať tím → Aplikácie → Vytvoriť odchádzajúci webhook): keď niekto v kanáli
  * napíše @Agenti a otázku, Teams pošle správu na /api/teams/agenti. Server overí podpis (HMAC s bezpečnostným tokenom z Teams),
  * hlavný agent odpovie pomocou Claude a odpoveď ide späť do kanála. Teams čaká na odpoveď len 5 sekúnd – keď Claude
- * nestihne, server odpovie „premýšľam“ a celú odpoveď pošle o chvíľu cez Workflows (adresa z denného zhrnutia).
+ * nestihne, server odpovie „premýšľam“ a celú odpoveď pošle o chvíľu cez Workflows (adresa z týždenného zhrnutia).
  *
  * Claude dostane len súhrnné čísla (služby, plánované a skutočné časy, posledné vyhodnotenie agentov) – nikdy identifikátory,
  * typy konkrétnych pacientov ani nič o konkrétnej návšteve. Agent nič nemení – návrhy sa potvrdzujú v Sestre.
@@ -86,6 +86,7 @@ function kontext(store) {
     posledneVyhodnotenie: rep ? { kedy: rep.createdAt, zhrnutie: rep.summary,
       zistenia: rep.findings.map((f) => ({ agent: f.agent, uroven: f.level, nazov: f.title, text: f.text, stav: f.status || undefined })) } : null,
     agenti: agenti.AGENTI,
+    harmonogram: agenti.prehlad(store.db).schedule + ' Otázky v Teams (@Agenti) kedykoľvek.',
   };
 }
 
@@ -96,6 +97,7 @@ Pravidlá:
 - Odpovedaj len z priložených údajov. Ak údaje na odpoveď nestačia (napr. málo návštev), povedz to a čo treba, aby stačili.
 - Plánovaný čas služby = celý priechod pacienta: od vstupu k sestre cez lekára späť k sestre po ukončenie. Porovnávaj ho s mediánom celej návštevy.
 - Nič v systéme nemeníš. Ak navrhuješ zmenu, napíš, že ju Pali potvrdí v Sestre na karte Služby a návrhy.
+- Na otázky o sebe a o agentoch (ktorí sú, čo robia, kedy vyhodnocujú) odpovedaj z polí agenti a harmonogram – vymenuj hlavného agenta a pomocných agentov s jednou vetou o každom.
 - Nemáš údaje o konkrétnych pacientoch a nepýtaj sa na ne.`;
 
 async function spytajSaClaude(store, q, { createImpl } = {}) {

@@ -51,6 +51,7 @@ test('Teams bot: otázka → odpoveď hlavného agenta, Claude dostane len súhr
   assert.ok(!msg.includes('<at>'));
   assert.match(msg, /Vstupné vyšetrenie so záujmom o zákrok v ten istý deň/);
   assert.ok(!msg.includes('Ján Tajný'), 'identifikátor pacienta nikdy neodchádza');
+  assert.match(msg, /Hlavný agent/); assert.match(msg, /raz týždenne/, 'agent vie o sebe aj kedy vyhodnocuje');
   assert.equal((await admin.get('/api/admin/agents/teams-bot')).data.questions, 1);
 });
 
