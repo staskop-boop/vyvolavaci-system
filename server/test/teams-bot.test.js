@@ -9,7 +9,10 @@ h.freshDataDir();
 const TOKEN = crypto.randomBytes(32).toString('base64');
 const calls = [];
 let delay = 0, reply = 'Najviac prekračuje plán služba X.';
-const claudeCreate = async (p) => { calls.push(p); if (delay) await new Promise((r) => setTimeout(r, delay)); return { stop_reason: 'end_turn', content: [{ type: 'text', text: reply }] }; };
+let toolInput = null;
+const claudeCreate = async (p) => { calls.push(p);
+  if (toolInput && !p.messages.some((m) => Array.isArray(m.content) && m.content.some((c) => c.type === 'tool_result'))) return { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'tu1', name: 'statistiky', input: toolInput }] };
+  if (delay) await new Promise((r) => setTimeout(r, delay)); return { stop_reason: 'end_turn', content: [{ type: 'text', text: reply }] }; };
 const posted = [];
 const teamsFetch = async (url, o) => { posted.push(JSON.parse(o.body)); return { ok: true, status: 202 }; };
 let s, admin;
@@ -74,4 +77,28 @@ test('Teams bot: chyba Claude sa ukáže s ⚠', async () => {
   assert.equal(calls.length, orig + 1);
   assert.ok((await admin.get('/api/admin/agents/teams-bot')).data.lastError);
   reply = 'ok'; void s2;
+});
+
+test('Teams bot: agent si vyžiada štatistiky za ľubovoľné obdobie a členenie (nástroj statistiky)', async () => {
+  const tb = require('../src/teams-bot');
+  const clock = require('../src/clock');
+  const dnes = clock.today();
+  toolInput = { od: dnes, do: dnes, clenenie: 'ambulancia' }; reply = 'Dnes bolo pokojne.';
+  const r = await teams('ako hodnotíš dnešok?');
+  assert.equal(r.data.text, 'Dnes bolo pokojne.');
+  const p = calls[calls.length - 1];
+  assert.equal(p.tools[0].name, 'statistiky');
+  const res = p.messages[2].content[0];
+  assert.equal(res.type, 'tool_result'); assert.equal(res.tool_use_id, 'tu1');
+  const out = JSON.parse(res.content);
+  assert.equal(out.obdobie.od, dnes); assert.equal(out.clenenie, 'ambulancia'); assert.ok(out.spolu && Array.isArray(out.skupiny));
+  assert.ok(!res.content.includes('Ján Tajný'), 'nič o pacientoch');
+  assert.match(p.messages[0].content, /dnesSpolu/, 'dnešok je v údajoch aj bez nástroja');
+  toolInput = null; reply = 'ok';
+  // obmedzenia nástroja
+  assert.equal(tb.statistiky(s.store, { od: '2026-01-01', do: dnes, clenenie: 'sluzba' }).obdobie.od, '2026-11-23', 'údaje až od ostrého štartu');
+  assert.ok(tb.statistiky(s.store, { od: 'vcera', do: dnes, clenenie: 'spolu' }).chyba);
+  assert.ok(tb.statistiky(s.store, { od: '2026-11-23', do: '2027-03-01', clenenie: 'den' }).chyba || dnes < '2026-12-24');
+  assert.ok(Array.isArray(tb.statistiky(s.store, { od: '2026-11-23', do: dnes, clenenie: 'den' }).dni));
+  assert.ok(tb.statistiky(s.store, { od: dnes, do: dnes, clenenie: 'lekar' }).skupiny);
 });
