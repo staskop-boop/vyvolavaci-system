@@ -15,6 +15,7 @@ const log = require('./log');
 const { News } = require('./news');
 const { Weather } = require('./weather');
 const agenti = require('./agenti');
+const teamsBot = require('./teams-bot');
 
 const COOKIE = 'adna_session';
 
@@ -59,7 +60,8 @@ function createServer(opts = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
-  app.use(express.json({ limit: '32kb' }));
+  // surové telo len pre Teams (overenie podpisu HMAC)
+  app.use(express.json({ limit: '32kb', verify: (req, res, buf) => { if (req.url.startsWith('/api/teams/')) req.rawBody = Buffer.from(buf); } }));
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -238,6 +240,17 @@ function createServer(opts = {}) {
     if (!r.ok) throw new AppError(502, 'TEAMS_FAILED', r.error);
     res.json({ ok: true, ...agenti.teamsStav(database) });
   }));
+  // 2026-11-30 (Pali): otázky agentom priamo v Teams (odchádzajúci webhook Teams → hlavný agent s Claude, len súhrnné čísla)
+  app.post('/api/teams/agenti', rateLimiter(60), wrap(async (req, res) => {
+    const r = await teamsBot.spracuj(store, req.rawBody, req.headers.authorization, req.body, { createImpl: opts.claudeCreate, fetchImpl: opts.teamsFetch, waitMs: opts.teamsWaitMs });
+    res.status(r.status).json(r.json);
+  }));
+  app.get('/api/admin/agents/teams-bot', requireAdmin, (req, res) => res.json(teamsBot.stav(database)));
+  app.put('/api/admin/agents/teams-bot', requireAdmin, (req, res) => {
+    const r = teamsBot.nastav(database, req.body || {});
+    if (r.error) throw new AppError(400, 'BAD_REQUEST', r.error);
+    res.json(teamsBot.stav(database));
+  });
   app.post('/api/admin/agents/reports/:id/findings/:fid', requireAdmin, (req, res) => {
     const r = agenti.rozhodni(store, id(req), Number(req.params.fid), req.body?.action);
     if (r.error) throw new AppError(r.status, r.status === 404 ? 'NOT_FOUND' : r.status === 409 ? 'CONFLICT' : 'BAD_REQUEST', r.error);
