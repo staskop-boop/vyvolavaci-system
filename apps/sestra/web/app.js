@@ -1601,11 +1601,11 @@
     out.innerHTML = `<div class="stack">${head}
       <section class="stats-kpis">
         <div class="stats-kpi"><b>${t.patients}</b><span>vyvolaných pacientov</span></div>
-        <div class="stats-kpi"><b>${mins(t.avgWait)}</b><span>priemerné čakanie od príchodu</span></div>
+        <div class="stats-kpi"><b>${mins(t.avgWait)}</b><span>${grp === 'doctor' ? 'priemerné čakanie na lekára (od „K lekárovi“)' : 'priemerné čakanie od príchodu po sestru'}</span></div>
         <div class="stats-kpi">${delayHtml(t)}<span>priemerné meškanie vstupu k sestre oproti termínu</span></div>
         ${grp !== 'nurse' ? `<div class="stats-kpi">${docDelayHtml(t)}<span>priemerné meškanie vstupu k lekárovi oproti termínu${t.docPlanned ? ` (najviac ${mins(t.maxDocDelay)})` : ''}</span></div>` : ''}
         <div class="stats-kpi"><b>${pct(t.onTime, t.planned)}</b><span>pacientov s plánom vyvolaných načas (do 5 min)</span></div>
-        <div class="stats-kpi"><b>${mins(t.avgExam)}</b><span>priemerná dĺžka vyšetrenia</span></div>
+        <div class="stats-kpi"><b>${mins(t.avgExam)}</b><span>${grp === 'doctor' ? 'priemerný čas u lekára' : grp === 'nurse' ? 'priemerný čas u sestry' : 'priemerná celá návšteva'}</span></div>
       </section>
       <section class="card"><div class="stats-scroll"><table class="stats-table"><thead><tr>
         <th>${G.who}</th><th class="num">Dni</th><th class="num">Pacienti</th><th class="num">Ukončení</th><th class="num">Neprítomní</th>
