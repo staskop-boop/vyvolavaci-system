@@ -55,7 +55,7 @@
       if (stopped) return;
       status('connecting');
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      try { ws = new WebSocket(proto + '//' + location.host + '/ws?channel=' + channel); }
+      try { ws = new WebSocket(proto + '//' + location.host + '/ws?channel=' + channel + (h.device ? '&dev=' + h.device : '')); }
       catch { schedule(); return; }
       ws.onopen = () => { retry = 0; lastMsg = Date.now(); status('online'); };
       ws.onmessage = (ev) => {

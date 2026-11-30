@@ -16,6 +16,7 @@ const { News } = require('./news');
 const { Weather } = require('./weather');
 const agenti = require('./agenti');
 const teamsBot = require('./teams-bot');
+const dozor = require('./dozor');
 
 const COOKIE = 'adna_session';
 
@@ -247,6 +248,9 @@ function createServer(opts = {}) {
     const r = await teamsBot.spracuj(store, req.rawBody, req.headers.authorization, req.body, { createImpl: opts.claudeCreate, fetchImpl: opts.teamsFetch, waitMs: opts.teamsWaitMs });
     res.status(r.status).json(r.json);
   }));
+  // 2026-11-30 (Pali): priebežný dozor prevádzky – upozornenia počas dňa
+  app.get('/api/admin/agents/dozor', requireAdmin, (req, res) => res.json(dozor.stav(database)));
+  app.put('/api/admin/agents/dozor', requireAdmin, (req, res) => res.json(dozor.nastav(database, req.body || {})));
   app.get('/api/admin/agents/teams-bot', requireAdmin, (req, res) => res.json(teamsBot.stav(database)));
   app.put('/api/admin/agents/teams-bot', requireAdmin, (req, res) => {
     const r = teamsBot.nastav(database, req.body || {});
@@ -353,25 +357,29 @@ function createServer(opts = {}) {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   const clients = new Set();
+  const zar = dozor.zariadenia();   // pripojené obrazovky a tablety pre dozor prevádzky
 
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://x');
     if (url.pathname !== '/ws') return socket.destroy();
     wss.handleUpgrade(req, socket, head, (ws) => {
       const channel = url.searchParams.get('channel') === 'staff' ? 'staff' : 'display';
+      const dev = channel === 'display' && ['tv', 'tablet'].includes(url.searchParams.get('dev')) ? url.searchParams.get('dev') : null;
       const token = parseCookies(req.headers.cookie)[COOKIE];
       if (channel === 'staff' && !auth.check(token)) { ws.close(4401, 'unauthorized'); return; }
       ws.channel = channel; ws.token = token; ws.alive = true;
       // obrazovka a tablet (kanál display) identifikátor nikdy nedostanú; kanál staff len prihlásený personál
       ws.withNote = channel === 'staff' && seesNote(auth.check(token));
       clients.add(ws);
+      if (dev) { ws.dev = dev; zar.on(dev); }
       ws.on('pong', () => { ws.alive = true; });
       ws.on('message', (m) => {
         ws.alive = true;
         try { if (JSON.parse(String(m)).type === 'ping') ws.send('{"type":"pong"}'); } catch {}
       });
-      ws.on('close', () => clients.delete(ws));
-      ws.on('error', () => clients.delete(ws));
+      const odpoj = () => { if (clients.delete(ws) && ws.dev) zar.off(ws.dev); };
+      ws.on('close', odpoj);
+      ws.on('error', odpoj);
       sendState(ws);
     });
   });
@@ -410,7 +418,7 @@ function createServer(opts = {}) {
   const timers = [
     setInterval(() => {
       for (const ws of clients) {
-        if (!ws.alive) { ws.terminate(); clients.delete(ws); continue; }
+        if (!ws.alive) { ws.terminate(); if (clients.delete(ws) && ws.dev) zar.off(ws.dev); continue; }
         ws.alive = false;
         try { ws.ping(); } catch {}
         send(ws, '{"type":"ping"}');
@@ -419,6 +427,7 @@ function createServer(opts = {}) {
     setInterval(() => store.tick(), 20_000),
     setInterval(() => { try { agenti.moznoATeams(store, undefined, { fetchImpl: opts.teamsFetch }); } catch (e) { log.warn('Denné vyhodnotenie agentov zlyhalo', { error: e.message }); } }, opts.agentiMs || 600_000),
     setInterval(() => auth.purgeExpired(), 3600_000),
+    setInterval(() => { dozor.dozor(store, { zar, fetchImpl: opts.teamsFetch }).catch((e) => log.warn('Dozor prevádzky zlyhal', { error: e.message })); }, opts.dozorMs || 300_000),
   ];
   timers.forEach((t) => t.unref());
 

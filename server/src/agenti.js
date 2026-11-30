@@ -36,6 +36,7 @@ const AGENTI = [
   { id: 'priebeh', name: 'Agent priebehu návštevy', role: 'Rozloží návštevu na čas u sestry, čakanie na lekára a čas u lekára – hľadá, kde sa stráca čas.' },
   { id: 'rozvrh', name: 'Agent rozvrhu', role: 'Sleduje meškanie vstupu k sestre oproti termínu podľa hodín dňa – kde treba v rozvrhu rezervu.' },
   { id: 'dni', name: 'Agent dní s meškaním', role: 'Nájde dni s výrazne väčším meškaním ako zvyčajne a zistí, či pacienti prišli neskoro (vonkajšia príčina, napr. vlaky) alebo meškala ambulancia. Správca zapíše príčinu.' },
+  { id: 'dozor', name: 'Agent dozoru prevádzky', role: 'Počas ordinačných hodín každých 5 minút sleduje čakanie k sestre, rad u lekára, nečinné ambulancie, zabudnuté ukončenia a pripojenie TV a tabletu. Pri probléme hneď pošle do Teams upozornenie s odporúčaním.' },
   { id: 'udaje', name: 'Agent kvality údajov', role: 'Stráži, či sú údaje spoľahlivé: zadaný typ pacienta (služba), zabudnuté ukončenia, dostatok návštev.' },
 ];
 
@@ -394,12 +395,12 @@ async function posliDoTeams(db, rep, { test = false, fetchImpl = globalThis.fetc
 }
 
 /** Odpoveď hlavného agenta na otázku z Teams, ktorá nestihla 5 s limit – pošle sa do kanála cez Workflows. */
-async function posliTextDoTeams(db, nadpis, text, { fetchImpl = globalThis.fetch } = {}) {
+async function posliTextDoTeams(db, nadpis, text, { fetchImpl = globalThis.fetch, autor = 'Hlavný agent AdNa' } = {}) {
   const c = teamsConfig(db);
   if (!c.url) return { ok: false };
   const card = { type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: {
     $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', msteams: { width: 'Full' },
-    body: [{ type: 'TextBlock', text: 'Hlavný agent AdNa', weight: 'Bolder', color: 'Attention', wrap: true },
+    body: [{ type: 'TextBlock', text: autor, weight: 'Bolder', color: 'Attention', wrap: true },
       { type: 'TextBlock', text: nadpis, isSubtle: true, spacing: 'None', wrap: true }, { type: 'TextBlock', text, wrap: true }] } }] };
   try {
     const res = await fetchImpl(c.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(card), signal: AbortSignal.timeout(15000) });

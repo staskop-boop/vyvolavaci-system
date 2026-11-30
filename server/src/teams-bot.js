@@ -14,6 +14,7 @@ const crypto = require('node:crypto');
 const clock = require('./clock');
 const log = require('./log');
 const agenti = require('./agenti');
+const dozor = require('./dozor');
 
 const MODEL = 'claude-opus-5-5';
 const LIMIT_ZA_HODINU = 30;
@@ -86,6 +87,11 @@ function kontext(store) {
     posledneVyhodnotenie: rep ? { kedy: rep.createdAt, zhrnutie: rep.summary,
       zistenia: rep.findings.map((f) => ({ agent: f.agent, uroven: f.level, nazov: f.title, text: f.text, stav: f.status || undefined })) } : null,
     agenti: agenti.AGENTI,
+    teraz: { cas: clock.nowIso(), problemyPrave: dozor.skontroluj(store).map((p) => p.title),
+      cakaKSestre: store.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE day = ? AND status = 'waiting' AND stage = 'nurse'").get(today).n,
+      cakaNaLekara: store.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE day = ? AND status = 'waiting' AND stage = 'doctor'").get(today).n,
+      vAmbulancii: store.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE day = ? AND status = 'called'").get(today).n },
+    dnesneUpozorneniaDozoru: dozor.upozornenia(store.db, today).map((u) => ({ kedy: u.at, nazov: u.title })),
     dniSMeskanimAPricinou: agenti.pricinyDni(store.db, from, today).map((p) => ({ den: p.day, pricina: p.label, poznamka: p.note || undefined })),
     harmonogram: agenti.prehlad(store.db).schedule + ' Otázky v Teams (@Agenti) kedykoľvek.',
   };
@@ -93,6 +99,11 @@ function kontext(store) {
 
 const SYSTEM = `Si hlavný agent vyvolávacieho systému ambulancie AdNa (cievna a chirurgická ambulancia). Odpovedáš majiteľovi Palimu v Microsoft Teams.
 Riadiš pomocných agentov: dĺžky služieb, priebeh návštevy, rozvrh a kvalita údajov – ich zistenia máš v údajoch.
+Si odborník na riadenie prevádzky ambulancie (patient flow): teória radov (Littleov zákon – rad = príchody × čas; pri vyťažení nad ~85 % čakanie prudko rastie),
+plánovanie termínov podľa skutočnej dĺžky a variability služieb s rezervou (buffer) uprostred a na konci bloku, hľadanie úzkeho miesta (sestra vs. lekár)
+a zladenie ich tempa, lean (odstrániť čakanie a zbytočné kroky, pripraviť veci vopred), oddelenie krátkych a dlhých služieb, rezerva na akútnych
+a meškajúcich pacientov, komunikácia s čakajúcimi. Pri probléme odpovedz v poradí: čo sa deje (čísla) → najpravdepodobnejšia príčina → 1–3 konkrétne
+kroky hneď teraz → čo zmeniť dlhodobo. V údajoch máš aj živý stav (teraz) a dnešné upozornenia agenta dozoru.
 Pravidlá:
 - Píš po slovensky, tykaj, stručne a vecne (najviac ~8 viet alebo krátky zoznam). Žiadne nadpisy.
 - Odpovedaj len z priložených údajov. Ak údaje na odpoveď nestačia (napr. málo návštev), povedz to a čo treba, aby stačili.

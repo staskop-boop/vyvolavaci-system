@@ -130,6 +130,7 @@
   // Nenápadný indikátor spojenia (upozornenie až po 3 s výpadku).
   let offlineTimer = null;
   connect('display', {
+    device: 'tablet',
     onMessage: (m) => { if (m.type === 'display.state' && m.state && m.state.clinicName) { /* stav nepotrebujeme */ } },
     onStatus: (s) => {
       if (s === 'online') { clearTimeout(offlineTimer); offlineTimer = null; $('offline').hidden = true; loadConfig(); }
