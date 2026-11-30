@@ -325,6 +325,7 @@
     $topbar.hidden = false;
     document.getElementById('tab-admin').hidden = S.user.role !== 'admin';
     document.getElementById('tab-stats').hidden = S.user.role !== 'admin';
+    document.getElementById('tab-agents').hidden = S.user.role !== 'admin';
     const isDoc = !!S.user.doctorName;
     document.body.classList.toggle('is-doctor', isDoc);
     document.querySelector('.brand-title').textContent = isDoc ? 'Lekár' : 'Sestra';
@@ -357,6 +358,7 @@
     if (view === 'history') renderHistory();
     if (view === 'admin') renderAdmin();
     if (view === 'stats') renderStats();
+    if (view === 'agents') renderAgents();
     if (view === 'me') renderMe();
     if (view === 'today') renderToday();
   }
@@ -1512,6 +1514,12 @@
       <td class="num ${d.forgot ? 'bad' : ''}">${d.forgot ? '⚠ ' + d.forgot : '0'}</td></tr>`;
     const G = { doctor: { who: 'Lekár', wait: 'Ø čakanie na lekára', exam: 'Ø u lekára' }, nurse: { who: 'Sestra', wait: 'Ø čakanie', exam: 'Ø u sestry' },
       room: { who: 'Ambulancia', wait: 'Ø čakanie', exam: 'Ø celá návšteva' } }[grp];
+    const planDiff = (d) => {
+      if (d.plannedMin == null || d.medianExam == null) return '–';
+      const x = d.medianExam - d.plannedMin;
+      const over = d.examCount ? Math.round((d.overPlan / d.examCount) * 100) : 0;
+      return `<span class="${x > 5 ? 'd-late' : x < -5 ? 'd-early' : 'd-ok'}">${x > 0 ? '+' : ''}${x} min</span><div class="hint">nad plán ${over} %</div>`;
+    };
     if (grp === 'type') {
       // 2026-11-27 (Pali): skutočné časy podľa výkonu – podľa nich sa upraví časovanie pacientov (dĺžky služieb v Ambee)
       const tr = (d, cls = '') => `<tr class="${cls}"><td class="doc">${esc(d.doctor)}</td><td class="num">${d.patients}</td>
@@ -1519,14 +1527,15 @@
         <td class="num">${mins(d.avgDoctorWait)}<div class="hint">medián ${mins(d.medianDoctorWait)}</div></td>
         <td class="num">${mins(d.avgDoctor)}<div class="hint">medián ${mins(d.medianDoctor)}</div></td>
         <td class="num">${mins(d.avgExam)}<div class="hint">medián ${mins(d.medianExam)}</div></td>
+        <td class="num">${d.plannedMin != null ? mins(d.plannedMin) : '–'}</td><td class="num">${planDiff(d)}</td>
         <td class="num">${delayHtml(d)}</td><td class="num ${d.late15 ? 'bad' : ''}">${d.planned ? d.late15 : '–'}</td></tr>`;
       out.innerHTML = `<div class="stack">${head}<section class="card"><div class="stats-scroll"><table class="stats-table"><thead><tr>
         <th>Výkon (typ pacienta)</th><th class="num">Pacienti</th><th class="num">Ø u sestry</th><th class="num">Ø čakanie na lekára</th><th class="num">Ø u lekára</th>
-        <th class="num">Ø celá návšteva</th><th class="num">Ø mešk. k sestre</th><th class="num">K sestre &gt; 15 min</th></tr></thead>
+        <th class="num">Ø celá návšteva</th><th class="num">Plánovaný čas služby</th><th class="num">Medián oproti plánu</th><th class="num">Ø mešk. k sestre</th><th class="num">K sestre &gt; 15 min</th></tr></thead>
         <tbody>${r.doctors.map((d) => tr(d)).join('')}${r.doctors.length > 1 ? tr({ ...t, doctor: 'Spolu' }, 'total') : ''}</tbody></table></div>
         <p class="hint"><b>Skutočné časy podľa výkonu</b> – podklad na nastavenie dĺžok služieb pri objednávaní. U sestry = od vyvolania sestrou po „K lekárovi“,
           čakanie na lekára = od „K lekárovi“ po vyvolanie lekárom, u lekára = od vyvolania lekárom po „K sestre na ukončenie“ (alebo „Ukončený“),
-          celá návšteva = od vstupu k sestre po „Ukončený“. Medián je odolnejší voči výnimočne dlhým návštevám – na nastavenie časov je spoľahlivejší ako priemer.
+          celá návšteva = od vstupu k sestre po „Ukončený“ (celý priechod – s ním sa porovnáva plánovaný čas služby; ten sa nastavuje na karte Služby a návrhy). Medián je odolnejší voči výnimočne dlhým návštevám – na nastavenie časov je spoľahlivejší ako priemer.
           Meškanie k sestre = vstup k sestre oproti termínu (termín = keď sestra vezme pacienta k sebe). Typ pacienta zadáva sestra pri pacientovi; bez neho je pacient v riadku „Výkon nezadaný“.</p>
       </section></div>`;
       return;
@@ -1554,6 +1563,100 @@
           Vyšetrenie = od vyvolania po „Ukončený“. <b>Zabudnuté ukončenie</b> = pacient ostal neukončený a server ho po 2 h ukončil sám (sestre, ak ostal u nej alebo na ukončení; lekárovi, ak ho neposlal na ukončenie) – do časov sa nepočíta. Lekár sa berie z ambulancie, ktorú sestra mala v čase vyvolania nastavenú.
           ${r.doctorDataSince ? `Lekári sa ukladajú od ${esc(fmtDay(r.doctorDataSince))}; staršie vyvolania sú v riadku „Lekár nebol zadaný“.` : 'Pri vyvolaniach zatiaľ nebol zadaný lekár – nastavte ho v Zozname tlačidlom Lekár.'}</p>
       </section></div>`;
+  }
+
+  // ---------- služby a návrhy agentov (2026-11-30, Pali) ----------
+  const LEVEL = { navrh: ['Návrh', 'lvl-navrh', '✎'], pozor: ['Na pozornosť', 'lvl-pozor', '⚠'], info: ['Informácia', 'lvl-info', 'ℹ'], ok: ['V poriadku', 'lvl-ok', '✓'] };
+  const STATUS = { novy: 'Čaká na rozhodnutie', pouzity: '✓ Použitý', odmietnuty: 'Odmietnutý' };
+  async function renderAgents(reportId) {
+    if (S.user.role !== 'admin') { $view.innerHTML = '<div class="center-msg">Služby a návrhy vidí len správca.</div>'; return; }
+    if (!document.getElementById('agents-root')) $view.innerHTML = '<div class="center-msg" id="agents-root">Načítavajú sa služby a návrhy agentov…</div>';
+    const today = (S.staff && S.staff.day) || isoDay(new Date());
+    const d0 = new Date(today + 'T12:00:00'); d0.setDate(d0.getDate() - 59);
+    const from = isoDay(d0) < '2026-11-23' ? '2026-11-23' : isoDay(d0);
+    let a, services, stats, report;
+    try {
+      [a, services, stats] = await Promise.all([api('/api/admin/agents'), api('/api/admin/services').then((r) => r.services),
+        api(`/api/admin/stats?from=${from}&to=${today}&groupBy=type`)]);
+      report = reportId && reportId !== (a.latest && a.latest.id) ? (await api(`/api/admin/agents/reports/${reportId}`)).report : a.latest;
+    } catch (e) { handleError(e); $view.innerHTML = `<div class="alert alert-danger"><div class="grow">${esc(e.message)}</div></div>`; return; }
+    if (S.view !== 'agents') return;
+    const real = new Map(stats.doctors.map((d) => [d.doctor, d]));
+    const fl = report ? report.findings : [];
+    const navrhy = fl.filter((f) => f.level === 'navrh');
+    const ostatne = fl.filter((f) => f.level !== 'navrh');
+    const item = (f) => {
+      const [lbl, cls, ico] = LEVEL[f.level] || LEVEL.info;
+      const ag = (a.agents.find((x) => x.id === f.agent) || {}).name || '';
+      const btns = f.action && f.status === 'novy' && report.id === (a.latest && a.latest.id)
+        ? `<div class="row" style="gap:8px"><button class="btn btn-sm btn-primary" type="button" data-finding="${f.id}" data-do="apply">Použiť – nastaviť ${f.action.to} min</button>
+            <button class="btn btn-sm" type="button" data-finding="${f.id}" data-do="dismiss">Odmietnuť</button></div>`
+        : f.status ? `<span class="badge">${esc(STATUS[f.status] || f.status)}</span>` : '';
+      return `<div class="agent-item ${cls}"><div class="agent-ico" aria-hidden="true">${ico}</div><div class="grow">
+        <div class="agent-title"><b>${esc(f.title)}</b> <span class="hint">· ${esc(lbl)} · ${esc(ag)}</span></div>
+        <p>${esc(f.text)}</p>${btns}</div></div>`;
+    };
+    const trig = (t) => (t === 'auto' ? 'automaticky' : 'ručne');
+    $view.innerHTML = `<div class="stack" id="agents-root">
+      <section class="card stack"><div class="section-title"><h2>Návrhy hlavného agenta</h2><span class="hint">Vidí len správca</span></div>
+        ${report ? `<p class="hint">Vyhodnotenie z ${esc(fmtDateTime(report.createdAt))} (${trig(report.trigger)}) · obdobie ${esc(fmtDay(report.from))} – ${esc(fmtDay(report.to))}
+            ${a.latest && report.id !== a.latest.id ? ' · <b>staršie vyhodnotenie</b> <button class="btn btn-sm" type="button" data-report="">Zobraziť posledné</button>' : ''}</p>
+          <p class="agent-summary">${esc(report.summary)}</p>`
+          : '<div class="empty">Agenti ešte nič nevyhodnotili. Spustite prvé vyhodnotenie tlačidlom nižšie.</div>'}
+        <div class="row" style="gap:12px"><button class="btn btn-primary" type="button" id="btn-agents-run">Vyhodnotiť teraz</button>
+          <span class="hint">${esc(a.schedule)} Agenti návrh len pripravia – plánovaný čas služby sa zmení, až keď ho použijete.</span></div>
+      </section>
+      ${report ? `<section class="card stack"><h2>Návrhy na zmenu dĺžok služieb</h2>
+        ${navrhy.length ? navrhy.map(item).join('') : `<div class="empty">Žiadny návrh na zmenu. ${report.summary.includes('skoro') ? `Návrh príde, keď bude mať služba aspoň ${a.minN} ukončených návštev so zadanou službou.` : 'Plánované časy zodpovedajú skutočnosti.'}</div>`}
+      </section>
+      <section class="card stack"><h2>Ďalšie zistenia agentov</h2>${ostatne.length ? ostatne.map(item).join('') : '<div class="empty">Bez ďalších zistení.</div>'}</section>` : ''}
+      <section class="card stack" id="sec-services"><h2>Služby a plánované časy</h2>
+        <p class="hint">Plánovaný čas = celý priechod pacienta: od vstupu k sestre, cez lekára a späť k sestre po „Ukončený“. Skutočnosť je medián za obdobie ${esc(fmtDay(from))} – ${esc(fmtDay(today))}
+          (len pacienti so zadanou službou). Poisťovne sa nerozlišujú. Názov sa nedá meniť, lebo je uložený pri pacientoch – nepotrebnú službu skryte z ponuky.</p>
+        <div class="stats-scroll"><table class="stats-table" id="tbl-services"><thead><tr><th>Služba</th><th class="num">Plánovaný čas (min)</th><th class="num">Skutočne (medián)</th>
+          <th class="num">Návštev</th><th class="num">Poradie</th><th>V ponuke</th><th></th></tr></thead><tbody>
+        ${services.map((sv) => { const d = real.get(sv.name); return `<tr data-service="${sv.id}" class="${sv.active ? '' : 'svc-off'}"><td class="doc">${esc(sv.name)}</td>
+          <td class="num"><input type="number" class="sv-min" min="5" max="240" step="5" value="${sv.plannedMin ?? ''}" placeholder="–" style="width:90px" aria-label="Plánovaný čas – ${esc(sv.name)}"></td>
+          <td class="num">${d && d.medianExam != null ? mins(d.medianExam) : '–'}</td><td class="num">${d ? d.examCount : 0}</td>
+          <td class="num"><input type="number" class="sv-sort" min="0" max="999" value="${sv.sortOrder}" style="width:80px" aria-label="Poradie – ${esc(sv.name)}"></td>
+          <td><input type="checkbox" class="sv-active" ${sv.active ? 'checked' : ''} style="width:20px;height:20px" aria-label="V ponuke – ${esc(sv.name)}"></td>
+          <td class="actions"><button class="btn btn-sm btn-primary" type="button" data-service-save="${sv.id}">Uložiť</button></td></tr>`; }).join('')}
+        </tbody></table></div>
+        <form class="row" id="f-service"><input type="text" id="ns-name" placeholder="Nová služba, napr. Skleroterapia" maxlength="80" style="flex:1;min-width:260px">
+          <input type="number" id="ns-min" min="5" max="240" step="5" placeholder="min" style="width:100px" aria-label="Plánovaný čas novej služby">
+          <button class="btn btn-primary" type="submit">Pridať službu</button></form>
+      </section>
+      <section class="card stack"><h2>Agenti</h2>
+        <ul class="agent-list">${a.agents.map((x, i) => `<li><b>${esc(x.name)}</b>${i ? ' <span class="hint">· podlieha hlavnému agentovi</span>' : ' <span class="badge">hlavný</span>'}<div class="hint">${esc(x.role)}</div></li>`).join('')}</ul>
+        ${a.history.length ? `<h3>História vyhodnotení</h3><div class="stats-scroll"><table class="stats-table"><thead><tr><th>Kedy</th><th>Spustenie</th><th>Obdobie</th><th class="num">Návrhy</th><th class="num">Čaká na rozhodnutie</th><th></th></tr></thead><tbody>
+          ${a.history.map((r) => `<tr class="${report && r.id === report.id ? 'me-row' : ''}"><td>${esc(fmtDateTime(r.createdAt))}</td><td>${trig(r.trigger)}</td><td>${esc(fmtDay(r.from))} – ${esc(fmtDay(r.to))}</td>
+            <td class="num">${r.proposals}</td><td class="num">${r.open}</td><td><button class="btn btn-sm" type="button" data-report="${r.id}">Zobraziť</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+      </section></div>`;
+    document.getElementById('btn-agents-run').onclick = async () => {
+      const r = await act(() => api('/api/admin/agents/run', { body: {} }), 'Agenti vyhodnotili služby.');
+      if (r) renderAgents();
+    };
+    $view.querySelectorAll('[data-report]').forEach((b) => { b.onclick = () => renderAgents(b.dataset.report ? Number(b.dataset.report) : undefined); });
+    $view.querySelectorAll('[data-finding]').forEach((b) => { b.onclick = async () => {
+      const f = fl.find((x) => x.id === Number(b.dataset.finding));
+      if (b.dataset.do === 'apply' && !(await confirmDialog('Použiť návrh?', `${f.service}: plánovaný čas ${f.action.from != null ? f.action.from + ' min → ' : ''}${f.action.to} min. Nezabudnite rovnako upraviť dĺžku služby aj v objednávacom systéme.`, 'Použiť'))) return;
+      const r = await act(() => api(`/api/admin/agents/reports/${report.id}/findings/${f.id}`, { body: { action: b.dataset.do } }),
+        b.dataset.do === 'apply' ? `${f.service}: plánovaný čas je ${f.action.to} min.` : 'Návrh odmietnutý.');
+      if (r) renderAgents();
+    }; });
+    $view.querySelectorAll('[data-service-save]').forEach((b) => { b.onclick = async () => {
+      const tr = b.closest('tr');
+      const v = tr.querySelector('.sv-min').value;
+      const r = await act(() => api(`/api/admin/services/${b.dataset.serviceSave}`, { method: 'PUT', body: { plannedMin: v === '' ? null : Number(v),
+        sortOrder: Number(tr.querySelector('.sv-sort').value), active: tr.querySelector('.sv-active').checked } }), 'Služba uložená.');
+      if (r) renderAgents(report && report.id);
+    }; });
+    document.getElementById('f-service').onsubmit = async (e) => {
+      e.preventDefault();
+      const v = val('ns-min');
+      const r = await act(() => api('/api/admin/services', { body: { name: val('ns-name'), plannedMin: v === '' ? null : Number(v) } }), 'Služba pridaná.');
+      if (r) renderAgents(report && report.id);
+    };
   }
 
   // ---------- nastavenia ----------

@@ -68,6 +68,27 @@ CREATE TABLE IF NOT EXISTS ticket_events (
 );
 CREATE INDEX IF NOT EXISTS idx_events_ticket ON ticket_events(ticket_id);
 CREATE INDEX IF NOT EXISTS idx_events_type_at ON ticket_events(type, at);
+-- 2026-11-30 (Pali): služby (výkony) s plánovaným časom celého priechodu pacienta (od vstupu cez sestru, lekára a späť)
+CREATE TABLE IF NOT EXISTS services (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  name               TEXT NOT NULL UNIQUE,
+  planned_min        INTEGER,
+  active             INTEGER NOT NULL DEFAULT 1,
+  sort_order         INTEGER NOT NULL DEFAULT 0,
+  created_at         TEXT NOT NULL,
+  planned_changed_at TEXT
+);
+-- 2026-11-30 (Pali): vyhodnotenia agentov (hlavný agent + pomocní) s návrhmi na optimalizáciu časov
+CREATE TABLE IF NOT EXISTS agent_reports (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL,
+  day        TEXT NOT NULL,
+  period_from TEXT NOT NULL,
+  period_to  TEXT NOT NULL,
+  trigger    TEXT NOT NULL,
+  summary    TEXT NOT NULL,
+  findings   TEXT NOT NULL
+);
 `;
 
 function open(file = config.dbFile) {
