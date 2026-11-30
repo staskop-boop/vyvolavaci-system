@@ -1574,10 +1574,10 @@
     const today = (S.staff && S.staff.day) || isoDay(new Date());
     const d0 = new Date(today + 'T12:00:00'); d0.setDate(d0.getDate() - 59);
     const from = isoDay(d0) < '2026-11-23' ? '2026-11-23' : isoDay(d0);
-    let a, services, stats, report;
+    let a, services, stats, report, teams;
     try {
-      [a, services, stats] = await Promise.all([api('/api/admin/agents'), api('/api/admin/services').then((r) => r.services),
-        api(`/api/admin/stats?from=${from}&to=${today}&groupBy=type`)]);
+      [a, services, stats, teams] = await Promise.all([api('/api/admin/agents'), api('/api/admin/services').then((r) => r.services),
+        api(`/api/admin/stats?from=${from}&to=${today}&groupBy=type`), api('/api/admin/agents/teams')]);
       report = reportId && reportId !== (a.latest && a.latest.id) ? (await api(`/api/admin/agents/reports/${reportId}`)).report : a.latest;
     } catch (e) { handleError(e); $view.innerHTML = `<div class="alert alert-danger"><div class="grow">${esc(e.message)}</div></div>`; return; }
     if (S.view !== 'agents') return;
@@ -1626,6 +1626,16 @@
           <input type="number" id="ns-min" min="5" max="240" step="5" placeholder="min" style="width:100px" aria-label="Plánovaný čas novej služby">
           <button class="btn btn-primary" type="submit">Pridať službu</button></form>
       </section>
+      <section class="card stack" id="sec-teams"><h2>Microsoft Teams</h2>
+        <p class="hint">Hlavný agent po dennom vyhodnotení pošle zhrnutie a návrhy do kanála alebo chatu v Teams. Odchádzajú len súhrnné čísla
+          (časy služieb, meškanie, návrhy) – nič o konkrétnych pacientoch. Adresu vytvoríte v Teams: v kanáli alebo chate ⋯ → <b>Workflows</b> →
+          „Odoslať upozornenia do kanála/chatu, keď sa prijme požiadavka webhooku“ → skopírujte adresu a vložte ju sem.</p>
+        ${teams.configured ? `<p><b>✓ Zapnuté</b> <span class="hint">(${esc(teams.host)})</span>${teams.lastAt ? ` · naposledy odoslané ${esc(fmtDateTime(teams.lastAt))}${teams.lastOk ? ' – v poriadku' : ''}` : ''}</p>` : '<p class="hint">Zatiaľ vypnuté – nič sa do Teams neposiela.</p>'}
+        ${teams.lastError ? `<div class="alert alert-danger"><div class="grow">${esc(teams.lastError)}</div></div>` : ''}
+        <form class="row" id="f-teams"><input type="url" id="teams-url" placeholder="${teams.configured ? 'nová adresa (ponechať prázdne = bez zmeny)' : 'https://…logic.azure.com/workflows/…'}" autocomplete="off" style="flex:1;min-width:280px">
+          <button class="btn btn-primary" type="submit">Uložiť adresu</button>
+          ${teams.configured ? '<button class="btn" type="button" id="btn-teams-test">Poslať skúšobnú správu</button><button class="btn btn-danger" type="button" id="btn-teams-off">Vypnúť</button>' : ''}</form>
+      </section>
       <section class="card stack"><h2>Agenti</h2>
         <ul class="agent-list">${a.agents.map((x, i) => `<li><b>${esc(x.name)}</b>${i ? ' <span class="hint">· podlieha hlavnému agentovi</span>' : ' <span class="badge">hlavný</span>'}<div class="hint">${esc(x.role)}</div></li>`).join('')}</ul>
         ${a.history.length ? `<h3>História vyhodnotení</h3><div class="stats-scroll"><table class="stats-table"><thead><tr><th>Kedy</th><th>Spustenie</th><th>Obdobie</th><th class="num">Návrhy</th><th class="num">Čaká na rozhodnutie</th><th></th></tr></thead><tbody>
@@ -1651,6 +1661,24 @@
         sortOrder: Number(tr.querySelector('.sv-sort').value), active: tr.querySelector('.sv-active').checked } }), 'Služba uložená.');
       if (r) renderAgents(report && report.id);
     }; });
+    document.getElementById('f-teams').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!val('teams-url')) { toast('Vložte adresu z Teams Workflows.', 'error'); return; }
+      const r = await act(() => api('/api/admin/agents/teams', { method: 'PUT', body: { url: val('teams-url') } }), 'Adresa pre Teams uložená. Pošlite skúšobnú správu.');
+      if (r) renderAgents(report && report.id);
+    };
+    const tt = document.getElementById('btn-teams-test');
+    if (tt) tt.onclick = async () => {
+      const r = await act(() => api('/api/admin/agents/teams/test', { body: {}, timeoutMs: 20000 }), 'Skúšobná správa odoslaná – pozrite sa do Teams.');
+      renderAgents(report && report.id);
+      return r;
+    };
+    const toff = document.getElementById('btn-teams-off');
+    if (toff) toff.onclick = async () => {
+      if (!(await confirmDialog('Vypnúť Teams?', 'Agenti prestanú posielať zhrnutia do Teams. Návrhy ostanú v Sestre.', 'Vypnúť', true))) return;
+      const r = await act(() => api('/api/admin/agents/teams', { method: 'PUT', body: { url: '' } }), 'Teams vypnuté.');
+      if (r) renderAgents(report && report.id);
+    };
     document.getElementById('f-service').onsubmit = async (e) => {
       e.preventDefault();
       const v = val('ns-min');

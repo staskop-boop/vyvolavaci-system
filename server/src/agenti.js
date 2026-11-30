@@ -235,4 +235,83 @@ function mozno(store, now = clock.nowIso()) {
   return hlavnyAgent(store, { trigger: 'auto', now });
 }
 
-module.exports = { AGENTI, MIN_N, hlavnyAgent, prehlad, rozhodni, mozno, getReport };
+// ---------- Teams (2026-11-30, Pali) ----------
+/**
+ * Hlavný agent pošle zhrnutie a návrhy do Microsoft Teams cez Workflows („Keď sa prijme požiadavka webhooku Teams“).
+ * Odchádzajú len súhrnné čísla a texty návrhov – žiadne identifikátory ani nič o konkrétnom pacientovi.
+ * Adresa sa ukladá do settings pod kľúčom „teams“ (nie je v getSettings, takže ju sestry v stave nedostanú).
+ */
+const TEAMS_HOST = /(^|\.)(logic\.azure\.com|webhook\.office\.com|powerplatform\.com|powerautomate\.com)$/i;
+const SESTRA_URL = 'https://vyvolavaci.adna.sk/sestra/';
+
+function teamsConfig(db) {
+  const r = db.prepare("SELECT value FROM settings WHERE key = 'teams'").get();
+  try { return r ? JSON.parse(r.value) : {}; } catch { return {}; }
+}
+function saveTeams(db, v) {
+  db.prepare("INSERT INTO settings (key, value) VALUES ('teams', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(v));
+}
+/** Pre správcu – celú adresu (je to tajný kľúč) späť neposielame, len jej začiatok. */
+function teamsStav(db) {
+  const c = teamsConfig(db);
+  return { configured: !!c.url, host: c.url ? new URL(c.url).host : null, lastAt: c.lastAt || null, lastOk: c.lastOk ?? null, lastError: c.lastError || null };
+}
+function nastavTeams(db, url) {
+  const c = teamsConfig(db);
+  const u = String(url || '').trim();
+  if (!u) { delete c.url; saveTeams(db, c); return { error: null }; }
+  let parsed; try { parsed = new URL(u); } catch { return { error: 'Adresa nie je platná. Skopírujte celú adresu z Teams Workflows.' }; }
+  if (parsed.protocol !== 'https:' || !TEAMS_HOST.test(parsed.hostname)) return { error: 'Adresa musí byť z Teams Workflows (https://…logic.azure.com/… alebo …powerplatform.com/…).' };
+  c.url = u; delete c.lastError; c.lastOk = null;
+  saveTeams(db, c);
+  return { error: null };
+}
+
+function teamsKarta(rep, { test = false } = {}) {
+  const navrhy = rep.findings.filter((f) => f.level === 'navrh' && f.status === 'novy');
+  const pozor = rep.findings.filter((f) => f.level === 'pozor');
+  const body = [
+    { type: 'TextBlock', text: `${test ? 'Skúšobná správa – ' : ''}AdNa agenti: vyhodnotenie služieb`, weight: 'Bolder', size: 'Medium', color: 'Attention', wrap: true },
+    { type: 'TextBlock', text: `Obdobie ${fmt(rep.from)} – ${fmt(rep.to)}`, isSubtle: true, spacing: 'None', wrap: true },
+    { type: 'TextBlock', text: rep.summary, wrap: true },
+  ];
+  if (navrhy.length) {
+    body.push({ type: 'TextBlock', text: 'Návrhy na zmenu dĺžok služieb', weight: 'Bolder', spacing: 'Medium', wrap: true });
+    for (const f of navrhy) body.push({ type: 'TextBlock', text: `✎ **${f.title}**  \n${f.text}`, wrap: true });
+  }
+  if (pozor.length) {
+    body.push({ type: 'TextBlock', text: 'Na pozornosť', weight: 'Bolder', spacing: 'Medium', wrap: true });
+    for (const f of pozor.slice(0, 5)) body.push({ type: 'TextBlock', text: `⚠ ${f.title}`, wrap: true });
+  }
+  body.push({ type: 'TextBlock', text: 'Návrh použijete alebo odmietnete v Sestre na karte Služby a návrhy – agenti sami nič nemenia.', isSubtle: true, size: 'Small', wrap: true, spacing: 'Medium' });
+  return { type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: {
+    $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', msteams: { width: 'Full' }, body,
+    actions: [{ type: 'Action.OpenUrl', title: 'Otvoriť Služby a návrhy', url: SESTRA_URL }] } }] };
+}
+
+/** Pošle vyhodnotenie do Teams. Vráti { ok, error }. Chyba sa zapíše do stavu (správca ju uvidí). */
+async function posliDoTeams(db, rep, { test = false, fetchImpl = globalThis.fetch } = {}) {
+  const c = teamsConfig(db);
+  if (!c.url) return { ok: false, error: 'Adresa pre Teams nie je nastavená.' };
+  let ok = false, error = null;
+  try {
+    const res = await fetchImpl(c.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(teamsKarta(rep, { test })), signal: AbortSignal.timeout(15000) });
+    ok = res.ok;
+    if (!ok) error = `Teams odmietol správu (HTTP ${res.status}). Skontrolujte, či je postup vo Workflows zapnutý a adresa celá.`;
+  } catch (e) { error = `Server sa nespojil s Teams: ${e.message}`; }
+  const c2 = teamsConfig(db);
+  Object.assign(c2, { lastAt: clock.nowIso(), lastOk: ok, lastError: error });
+  if (!error) delete c2.lastError;
+  saveTeams(db, c2);
+  if (error) log.warn('Odoslanie do Teams zlyhalo', { error }); else log.info('Vyhodnotenie agentov odoslané do Teams', { report: rep.id });
+  return { ok, error };
+}
+
+/** Denné automatické spustenie + odoslanie do Teams (ak je nastavené). */
+function moznoATeams(store, now, opts) {
+  const rep = mozno(store, now);
+  if (rep && teamsConfig(store.db).url) posliDoTeams(store.db, rep, opts).catch(() => {});
+  return rep;
+}
+
+module.exports = { AGENTI, MIN_N, hlavnyAgent, prehlad, rozhodni, mozno, moznoATeams, getReport, teamsStav, nastavTeams, posliDoTeams, teamsKarta };

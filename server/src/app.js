@@ -225,6 +225,19 @@ function createServer(opts = {}) {
     res.json({ report: r });
   });
   app.post('/api/admin/agents/run', requireAdmin, (req, res) => res.json({ report: agenti.hlavnyAgent(store, { trigger: 'manual' }) }));
+  // 2026-11-30 (Pali): hlavný agent posiela zhrnutie aj do Teams (Workflows) – len súhrnné čísla, nič o pacientoch
+  app.get('/api/admin/agents/teams', requireAdmin, (req, res) => res.json(agenti.teamsStav(database)));
+  app.put('/api/admin/agents/teams', requireAdmin, (req, res) => {
+    const r = agenti.nastavTeams(database, req.body?.url);
+    if (r.error) throw new AppError(400, 'BAD_REQUEST', r.error);
+    res.json(agenti.teamsStav(database));
+  });
+  app.post('/api/admin/agents/teams/test', requireAdmin, wrap(async (req, res) => {
+    const rep = agenti.prehlad(database).latest || agenti.hlavnyAgent(store, { trigger: 'manual' });
+    const r = await agenti.posliDoTeams(database, rep, { test: true, fetchImpl: opts.teamsFetch });
+    if (!r.ok) throw new AppError(502, 'TEAMS_FAILED', r.error);
+    res.json({ ok: true, ...agenti.teamsStav(database) });
+  }));
   app.post('/api/admin/agents/reports/:id/findings/:fid', requireAdmin, (req, res) => {
     const r = agenti.rozhodni(store, id(req), Number(req.params.fid), req.body?.action);
     if (r.error) throw new AppError(r.status, r.status === 404 ? 'NOT_FOUND' : r.status === 409 ? 'CONFLICT' : 'BAD_REQUEST', r.error);
@@ -383,7 +396,7 @@ function createServer(opts = {}) {
       }
     }, opts.pingMs || 15_000),
     setInterval(() => store.tick(), 20_000),
-    setInterval(() => { try { agenti.mozno(store); } catch (e) { log.warn('Denné vyhodnotenie agentov zlyhalo', { error: e.message }); } }, opts.agentiMs || 600_000),
+    setInterval(() => { try { agenti.moznoATeams(store, undefined, { fetchImpl: opts.teamsFetch }); } catch (e) { log.warn('Denné vyhodnotenie agentov zlyhalo', { error: e.message }); } }, opts.agentiMs || 600_000),
     setInterval(() => auth.purgeExpired(), 3600_000),
   ];
   timers.forEach((t) => t.unref());

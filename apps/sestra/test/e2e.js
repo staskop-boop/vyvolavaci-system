@@ -551,6 +551,8 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await A.fill('#ns-name', 'Skleroterapia'); await A.fill('#ns-min', '20'); await A.click('#f-service button[type=submit]');
     await toastWith(A, /Služba pridaná/);
     await A.locator('#tbl-services tr', { hasText: 'Skleroterapia' }).waitFor();
+    await A.fill('#teams-url', 'https://zly.example.com/x'); await A.click('#f-teams button[type=submit]');
+    await toastWith(A, /Teams Workflows/);
     await shot(A, 'sluzby-a-navrhy');
     ok('karta Služby a návrhy: základné služby s časmi, vyhodnotenie agentov, pridanie služby');
 
