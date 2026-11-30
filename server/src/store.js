@@ -129,6 +129,24 @@ const DONE_REASONS = [
   { id: 'lekar-netreba', label: 'Lekár ho nepotreboval vidieť', hint: 'rozhodol lekár' },
   { id: 'ine', label: 'Iný dôvod', hint: 'napíšte, aký' },
 ];
+/**
+ * 2026-11-30 (Pali): pacient mimo časových štatistík. Typicky ide pred zákrokom von počkať, aby sa stihol ďalší pacient –
+ * jeho čakanie a časy by skreslili štatistiky a návrhy agentov. V počte pacientov ostáva, z časov (čakanie, meškanie,
+ * u sestry, u lekára, celá návšteva) sa vynechá. Ukladá sa len príznak (tickets.stats_off = id dôvodu) – nič sa nemaže, dá sa vrátiť.
+ */
+const STATS_OFF_REASONS = [
+  { id: 'zakrok', label: 'Odložený – čaká na zákrok', hint: 'šiel von počkať, aby sa stihol ďalší pacient' },
+  { id: 'odlozeny', label: 'Odložený – iný dôvod', hint: 'čaká na výsledok, odber, lekára…' },
+  { id: 'omyl', label: 'Chybný záznam', hint: 'omyl v klikaní, časy nesedia' },
+  { id: 'ine', label: 'Iný dôvod', hint: 'napíšte, aký' },
+];
+const statsOffLabel = (v) => {
+  if (!v) return null;
+  const [id, ...rest] = String(v).split(':');
+  const r = STATS_OFF_REASONS.find((x) => x.id === id.trim());
+  const txt = rest.join(':').trim();
+  return r ? (r.id === 'ine' && txt ? `${r.label}: ${txt}` : r.label) : String(v);
+};
 const doneReasonLabel = (note) => {
   if (!note) return null;
   const [id, ...rest] = String(note).split(':');
@@ -586,6 +604,7 @@ class Store extends EventEmitter {
       plannedAt: t.planned_at ?? null, source: t.source || 'kiosk',
       homeRoomId: t.home_room_id ?? null, homeRoomName: t.home_room_name ?? null,
       stage: t.stage || 'nurse', toDoctorAt: t.to_doctor_at ?? null, finalAt: t.final_at ?? null,
+      statsOff: t.stats_off ?? null, statsOffLabel: statsOffLabel(t.stats_off), // 2026-11-30: mimo časových štatistík (odložený pacient)
       nurseCalledAt: t.nurse_called_at ?? null, // 2026-11-18: kedy pacienta (prvýkrát) vyvolala sestra – zobrazuje sa v rade k lekárovi
       wasAtDoctor: t.was_at_doctor == null ? this.wasAtDoctor(t.id) : !!t.was_at_doctor, // 2026-11-27: ukončenie bez lekára vyžaduje dôvod
       print: { status: t.print_status, message: t.print_message, attempts: t.print_attempts, printedAt: t.printed_at },
@@ -980,9 +999,9 @@ class Store extends EventEmitter {
     const r = tx(this.db, () => {
       const row = stage === 'doctor'
         ? this.db.prepare(`SELECT id FROM tickets WHERE day = ? AND status = 'waiting' AND stage = 'doctor' AND (home_room_id = ? OR home_room_id IS NULL)
-            ORDER BY COALESCE(to_doctor_at, created_at), seq LIMIT 1`).get(clock.today(), room.id)
+            ORDER BY stats_off IS NOT NULL, COALESCE(to_doctor_at, created_at), seq LIMIT 1`).get(clock.today(), room.id)
         : this.db.prepare(`SELECT id FROM tickets WHERE day = ? AND status = 'waiting' AND stage = 'nurse' AND (home_room_id = ? OR home_room_id IS NULL)
-            ORDER BY COALESCE(planned_at, created_at), seq LIMIT 1`).get(clock.today(), room.id);
+            ORDER BY stats_off IS NOT NULL, COALESCE(planned_at, created_at), seq LIMIT 1`).get(clock.today(), room.id);
       if (!row) throw conflict(stage === 'doctor' ? 'Na lekára nikto nečaká.' : 'Nikto nečaká.');
       const now = clock.nowIso();
       this.db.prepare(`UPDATE tickets SET status = 'called', called_at = ?, call_count = call_count + 1, room_id = ?, version = version + 1
@@ -1141,6 +1160,36 @@ class Store extends EventEmitter {
     return res;
   }
   absent(id, userId) { return this.transition(id, 'absent', ['waiting', 'called'], userId, 'absent'); }
+
+  /**
+   * 2026-11-30 (Pali): vyradiť pacienta z časových štatistík (off = true, s dôvodom) alebo ho vrátiť (off = false).
+   * Pacient, ktorý je práve vyvolaný (u sestry / u lekára) a odkladá sa, ide späť do svojho radu (von do čakárne) –
+   * inak by ho server po 2 h ukončil ako „zabudnuté ukončenie“. Funguje aj pre ukončených a staršie dni (oprava štatistík).
+   */
+  setStatsOff(id, { off = true, reason, reasonText } = {}, userId) {
+    const row = this.getTicketRow(id);
+    if (!row) throw notFound();
+    let value = null;
+    if (off) {
+      const r = STATS_OFF_REASONS.find((x) => x.id === reason);
+      if (!r) throw bad('Vyberte, prečo pacienta vyraďujete zo štatistík.');
+      value = r.id === 'ine' ? 'ine: ' + str(String(reasonText || ''), 200, 'Dôvod') : r.id;
+    }
+    const park = off && row.status === 'called' && row.stage !== 'final' && row.day === clock.today();
+    tx(this.db, () => {
+      const now = clock.nowIso();
+      if (park) {
+        this.db.prepare("UPDATE tickets SET status = 'waiting', room_id = NULL, called_at = NULL, version = version + 1 WHERE id = ? AND status = 'called'").run(row.id);
+        this.db.prepare("INSERT INTO ticket_events (ticket_id, type, at, room_id, user_id, note) VALUES (?, 'requeue', ?, ?, ?, 'odložený')").run(row.id, now, row.room_id, userId ?? null);
+      }
+      this.db.prepare('UPDATE tickets SET stats_off = ?, version = version + 1 WHERE id = ?').run(value, row.id);
+      this.db.prepare('INSERT INTO ticket_events (ticket_id, type, at, room_id, user_id, note) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(row.id, off ? 'stats_off' : 'stats_on', now, null, userId ?? null, value);
+    });
+    log.info(off ? 'Pacient vyradený z časových štatistík' : 'Pacient vrátený do štatistík', { code: row.code, day: row.day, reason: value });
+    this.changed('tickets');
+    return { ticket: this.getTicket(row.id, true), parked: park };
+  }
   requeue(id, userId) { return this.transition(id, 'waiting', ['called', 'absent', 'done'], userId, 'requeue'); }
 
   /** Uzavrie neukončené čísla staršieho dňa (čakajúce a vyvolané → Neprítomný). Dnešok sa uzatvára cez closeDay. */
@@ -1238,19 +1287,19 @@ class Store extends EventEmitter {
     }
     // v2: čísla na rade (len číslo a plánovaný čas – žiadne osobné údaje) a aktuálny sklz ambulancie
     const waiting = this.db.prepare(`SELECT t.code, t.planned_at, t.created_at, t.home_room_id, h.name AS home FROM tickets t LEFT JOIN rooms h ON h.id = t.home_room_id
-      WHERE t.day = ? AND t.status = 'waiting' AND t.stage = 'nurse' ORDER BY COALESCE(t.planned_at, t.created_at), t.seq`).all(day);
+      WHERE t.day = ? AND t.status = 'waiting' AND t.stage = 'nurse' ORDER BY t.stats_off IS NOT NULL, COALESCE(t.planned_at, t.created_at), t.seq`).all(day);
     // 2026-11-17: pacienti, ktorých sestra poslala von a čakajú na lekára (na TV bez času – termín platí pre sestru)
     const forDoctor = this.db.prepare(`SELECT t.code, t.home_room_id FROM tickets t WHERE t.day = ? AND t.status = 'waiting' AND t.stage = 'doctor'
-      ORDER BY COALESCE(t.to_doctor_at, t.created_at), t.seq`).all(day);
+      ORDER BY t.stats_off IS NOT NULL, COALESCE(t.to_doctor_at, t.created_at), t.seq`).all(day);
     const last = this.db.prepare(`SELECT e.at, t.planned_at, t.created_at FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
-      WHERE t.day = ? AND e.type = 'call' AND COALESCE(e.stage, 'nurse') = 'nurse' AND t.planned_at IS NOT NULL ORDER BY e.id DESC LIMIT 1`).get(day);
+      WHERE t.day = ? AND e.type = 'call' AND COALESCE(e.stage, 'nurse') = 'nurse' AND t.planned_at IS NOT NULL AND t.stats_off IS NULL ORDER BY e.id DESC LIMIT 1`).get(day);
     const clinicDelayMinutes = last ? callDelay(last) : 0;
     // v2.1: sklz každého pracoviska zvlášť – podľa jeho posledného vyvolania a hlásenia sestry
     const closed = this.roomsClosedToday();
     const stageOf = (id) => { const st = (this.db.prepare('SELECT stage FROM tickets WHERE id = ?').get(id) || {}).stage || 'nurse'; return st === 'final' ? 'doctor' : st; };   // 2026-11-18 (Pali): ukončenie u sestry je interný pohyb – na TV ostáva lekár
     const rooms = this.listRooms({ activeOnly: true }).map((r) => {
       const lr = this.db.prepare(`SELECT e.at, t.planned_at, t.created_at FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
-        WHERE t.day = ? AND e.type = 'call' AND COALESCE(e.stage, 'nurse') = 'nurse' AND e.room_id = ? AND t.planned_at IS NOT NULL ORDER BY e.id DESC LIMIT 1`).get(day, r.id);
+        WHERE t.day = ? AND e.type = 'call' AND COALESCE(e.stage, 'nurse') = 'nurse' AND e.room_id = ? AND t.planned_at IS NOT NULL AND t.stats_off IS NULL ORDER BY e.id DESC LIMIT 1`).get(day, r.id);
       const rd = (s.roomDelays || {})[r.id];
       return { id: r.id, name: r.name, doctorName: this.doctorsToday()[r.id] || null, nurseName: this.nursesToday()[r.id] || null, direction: r.direction,
         doctorQueue: forDoctor.filter((t) => t.home_room_id === r.id || t.home_room_id == null).map((t) => t.code),
@@ -1293,6 +1342,7 @@ class Store extends EventEmitter {
       tickets: this.listTickets(day, withNote),
       patientTypes: this.patientTypes(),
       doneReasons: DONE_REASONS,
+      statsOffReasons: STATS_OFF_REASONS,
       counts: this.counts(day),
       rooms: this.listRooms(),
       settings: s,
@@ -1343,7 +1393,7 @@ class Store extends EventEmitter {
   doctorStats(from, to, groupBy = 'doctor', keyMap = null) {
     const D = /^\d{4}-\d{2}-\d{2}$/;
     if (!D.test(String(from || '')) || !D.test(String(to || '')) || from > to) throw bad('Neplatné obdobie.');
-    const tickets = this.db.prepare(`SELECT id, day, status, created_at, planned_at, finished_at, to_doctor_at, patient_type FROM tickets
+    const tickets = this.db.prepare(`SELECT id, day, status, created_at, planned_at, finished_at, to_doctor_at, patient_type, stats_off FROM tickets
       WHERE day BETWEEN ? AND ? AND call_count > 0`).all(from, to);
     const evs = this.db.prepare(`SELECT e.ticket_id, e.type, e.at, e.doctor, e.nurse, e.stage, e.note, r.name AS room FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
       LEFT JOIN rooms r ON r.id = e.room_id WHERE t.day BETWEEN ? AND ? AND e.type IN ('call','recall','to_doctor','to_nurse','to_final','final_back','auto_done') ORDER BY e.id`).all(from, to);
@@ -1389,7 +1439,7 @@ class Store extends EventEmitter {
     const groups = new Map();
     const g = (name) => {
       if (!groups.has(name)) groups.set(name, { doctor: name, patients: 0, done: 0, absent: 0, open: 0, days: new Set(), rooms: new Set(),
-        waits: [], delays: [], docDelays: [], docLate15: 0, exams: [], forgot: 0, onTime: 0, late15: 0, nurseTimes: [], doctorWaits: [], doctorTimes: [], direct: 0, toDoctor: 0 });
+        waits: [], delays: [], docDelays: [], docLate15: 0, exams: [], forgot: 0, statsOff: 0, onTime: 0, late15: 0, nurseTimes: [], doctorWaits: [], doctorTimes: [], direct: 0, toDoctor: 0 });
       return groups.get(name);
     };
     const min = (a, b) => (Date.parse(a) - Date.parse(b)) / 60000;
@@ -1426,6 +1476,8 @@ class Store extends EventEmitter {
         if (tReal.status === 'done') s.done++; else if (tReal.status === 'absent') s.absent++; else s.open++;
         if (forgot) s.forgot++;
         s.days.add(t.day); if (x.room) s.rooms.add(x.room);
+        // 2026-11-30 (Pali): pacient mimo časových štatistík (napr. odložený pred zákrokom) – ráta sa len do počtov
+        if (t.stats_off) { s.statsOff++; continue; }
         // čas u sestry, čakanie na lekára a čas u lekára (pri dvoch krokoch)
         if (two && x.nurseCall) { const nt = min(x.sent || (t.status === 'done' ? t.finished_at : null) || x.nurseCall, x.nurseCall); if (ok(nt) && (x.sent || t.status === 'done')) s.nurseTimes.push(nt); }
         if (two && x.sent) s.toDoctor++;
@@ -1466,7 +1518,7 @@ class Store extends EventEmitter {
       onTime: s.onTime, late15: s.late15,
       docPlanned: s.docDelays.length, avgDocDiff: avg(s.docDelays), maxDocDelay: s.docDelays.length ? Math.round(Math.max(0, ...s.docDelays)) : null, docLate15: s.docLate15,
       avgExam: avg(s.exams), medianExam: median(s.exams), examCount: s.exams.length, p80Exam: pctl(s.exams, 0.8),
-      avgNurse: avg(s.nurseTimes), avgDoctorWait: avg(s.doctorWaits), avgDoctor: avg(s.doctorTimes), medianNurse: median(s.nurseTimes), medianDoctor: median(s.doctorTimes), medianDoctorWait: median(s.doctorWaits), toDoctor: s.toDoctor, direct: s.direct, forgot: s.forgot });
+      avgNurse: avg(s.nurseTimes), avgDoctorWait: avg(s.doctorWaits), avgDoctor: avg(s.doctorTimes), medianNurse: median(s.nurseTimes), medianDoctor: median(s.doctorTimes), medianDoctorWait: median(s.doctorWaits), toDoctor: s.toDoctor, direct: s.direct, forgot: s.forgot, statsOff: s.statsOff });
     // 2026-11-30 (Pali): pri výkonoch aj plánovaný čas služby a koľko návštev ho prekročilo (celá návšteva = celý priechod)
     const plan = groupBy === 'type' ? new Map(this.db.prepare('SELECT name, planned_min FROM services').all().map((r) => [r.name, r.planned_min])) : null;
     const withPlan = (s) => {
@@ -1489,7 +1541,7 @@ class Store extends EventEmitter {
     const strip = (d) => ({ name: d.doctor, patients: d.patients, done: d.done, absent: d.absent, open: d.open, avgWait: d.avgWait, maxWait: d.maxWait,
       planned: d.planned, avgDiff: d.avgDiff, avgDelay: d.avgDelay, maxDelay: d.maxDelay, onTime: d.onTime, late15: d.late15, avgExam: d.avgExam,
       docPlanned: d.docPlanned, avgDocDiff: d.avgDocDiff, maxDocDelay: d.maxDocDelay, docLate15: d.docLate15,
-      avgNurse: d.avgNurse, avgDoctorWait: d.avgDoctorWait, avgDoctor: d.avgDoctor, toDoctor: d.toDoctor, direct: d.direct });
+      avgNurse: d.avgNurse, avgDoctorWait: d.avgDoctorWait, avgDoctor: d.avgDoctor, toDoctor: d.toDoctor, direct: d.direct, statsOff: d.statsOff });
     const waiting = this.db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE day = ? AND status = 'waiting'").get(day).n;
     return { day, total: strip(r.total), rooms: r.doctors.map(strip).sort((a, b) => a.name.localeCompare(b.name, 'sk')), waiting };
   }
@@ -1592,4 +1644,4 @@ class Store extends EventEmitter {
 
 const AUTO_FINISH_MIN = 120;   // po koľkých minútach bez ďalšieho kroku sa pacient ukončí sám
 
-module.exports = { AUTO_FINISH_MIN, Store, AppError, DEFAULT_SETTINGS, STATUS_TEXT, PATIENT_TYPES, DONE_REASONS, doneReasonLabel };
+module.exports = { AUTO_FINISH_MIN, Store, AppError, DEFAULT_SETTINGS, STATUS_TEXT, PATIENT_TYPES, DONE_REASONS, doneReasonLabel, STATS_OFF_REASONS, statsOffLabel };

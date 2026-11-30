@@ -402,8 +402,10 @@
   const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}` : `${m} min`);
   // v2: poradie = plánovaný čas (ak je zadaný), inak čas príchodu – rovnako ako na serveri
   const orderKey = (t) => t.plannedAt || t.createdAt;
-  const byDocOrder = (a, b) => String(a.toDoctorAt || a.createdAt).localeCompare(String(b.toDoctorAt || b.createdAt)) || a.seq - b.seq;
-  const byOrder = (a, b) => orderKey(a).localeCompare(orderKey(b)) || a.seq - b.seq;
+  // 2026-11-30 (Pali): odložený pacient (napr. čaká na zákrok) ide v rade na koniec – nezdržiava ďalších
+  const offLast = (a, b) => (!!a.statsOff) - (!!b.statsOff);
+  const byDocOrder = (a, b) => offLast(a, b) || String(a.toDoctorAt || a.createdAt).localeCompare(String(b.toDoctorAt || b.createdAt)) || a.seq - b.seq;
+  const byOrder = (a, b) => offLast(a, b) || orderKey(a).localeCompare(orderKey(b)) || a.seq - b.seq;
   /** Odchýlka od plánovaného času v minútach (kladné = meškanie). */
   function plannedBadge(t, now) {
     if (!t.plannedAt) return '<span class="hint">—</span>';
@@ -416,6 +418,7 @@
   /** 2026-11-18 (Pali): čakanie farebne – červené pri meškaní oproti termínu, zelené pri skoršom príchode (vždy aj s textom). */
   function waitBadge(t, since, now) {
     const w = esc(fmtWait(since, now));
+    if (t.statsOff) return `<b class="wait-pill off" title="Odložený pacient – tento čas sa do štatistík nepočíta">${w}</b>`;
     if (!t.plannedAt) return `<b class="wait-pill">${w}</b>`;
     const late = Math.round((now - Date.parse(t.plannedAt)) / 60000);
     const tol = (S.staff && S.staff.settings.onTimeMinutes) || 0;
@@ -434,6 +437,12 @@
   /** 2026-11-20 (Pali): nové výkony majú modré pozadie štítka. */
   const BLUE_TYPES = ['Vstup', 'Vstup hemoroidy', 'Kontrola hemoroidy', 'Pooperačná kontrola hemoroidy'];
   const typeClass = (x) => (BLUE_TYPES.includes(x) ? ' blue' : /^Vstupn/.test(x) ? ' entry' : '');
+  /** 2026-11-30 (Pali): odložený pacient – mimo časových štatistík (čakanie, meškanie, časy u sestry a lekára). */
+  const OFF_SHORT = { zakrok: 'Odložený – zákrok', odlozeny: 'Odložený', omyl: 'Mimo štatistík – omyl', ine: 'Mimo štatistík' };
+  const offPill = (t) => (t && t.statsOff ? ` <span class="off-pill" title="${esc(t.statsOffLabel || '')} – do časových štatistík sa nepočíta">${esc(OFF_SHORT[String(t.statsOff).split(':')[0]] || 'Mimo štatistík')}</span>` : '');
+  const offBtn = (t, dis, label = 'Odložiť') => (t.statsOff
+    ? `<button class="btn btn-sm btn-ghost needs-online" data-act="stats-on" data-id="${t.id}" ${dis} title="Pacient sa bude znova počítať do časových štatistík">▶ Do štatistík</button>`
+    : `<button class="btn btn-sm btn-pause needs-online" data-act="stats-off" data-id="${t.id}" ${dis} title="Pacient ide von počkať (napr. na zákrok) – nevracia sa k sestre a jeho čas sa do štatistík nepočíta">${label}</button>`);
   function identPill(t) {
     if (!t) return '';
     return (t.patientType ? `<span class="type-pill${typeClass(t.patientType)}" title="Typ pacienta – na obrazovke v čakárni sa neukáže">${esc(t.patientType)}</span>` : '')
@@ -523,7 +532,7 @@
     const roomQuick = (t, dis) => `<select class="room-sel amb-pill ${roomColor(t.homeRoomId)} needs-online" data-room-for="${t.id}" ${dis} aria-label="Ambulancia pacienta ${esc(t.code)}" title="Zmeniť ambulanciu">
       ${active.map((r) => `<option value="${r.id}" ${r.id === t.homeRoomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}<option value="" ${t.homeRoomId ? '' : 'selected'}>Ktorákoľvek</option></select>`;
     const waitRows = waitingNurse.map((t, i) => `<tr data-ticket="${t.id}">
-      <td class="code">${esc(t.code)}</td><td class="t-room">${nurse ? roomQuick(t, dis) : ambPill(t.homeRoomId, t.homeRoomName)}${t.source === 'card' ? '' : ' ' + printBadge(t.print)}${hasPriv(t) ? ' ' + identPill(t) : ''}</td>
+      <td class="code">${esc(t.code)}</td><td class="t-room">${nurse ? roomQuick(t, dis) : ambPill(t.homeRoomId, t.homeRoomName)}${t.source === 'card' ? '' : ' ' + printBadge(t.print)}${hasPriv(t) ? ' ' + identPill(t) : ''}${offPill(t)}</td>
       <td class="nw t-times"><span class="tl t-plan"><i>termín</i> ${plannedBadge(t, now)}</span><span class="tl t-arr"><i>príchod</i> <b>${esc(fmtTime(t.createdAt))}</b></span><span class="tl t-wait"><i>čaká</i> ${waitBadge(t, t.createdAt, now)}</span></td>
       <td class="actions"><div class="acts">
         <button class="btn btn-sm btn-primary needs-online" data-act="call" data-id="${t.id}" ${dis} title="${isDocAcc ? 'Pacienta si vezmete rovno k sebe (bez sestry)' : 'Vyvolať k sestre'}">${isDocAcc ? 'Vyvolať k sebe' : 'Vyvolať'}${i > 0 || isDocAcc ? '…' : ''}</button>
@@ -535,12 +544,13 @@
       </div></td></tr>`).join('');
 
     const docRows = waitingDoc.map((t, i) => `<tr data-ticket="${t.id}">
-      <td class="code">${esc(t.code)}</td><td class="t-room">${nurse ? roomQuick(t, dis) : ambPill(t.homeRoomId, t.homeRoomName)}${hasPriv(t) ? ' ' + identPill(t) : ''}</td>
+      <td class="code">${esc(t.code)}</td><td class="t-room">${nurse ? roomQuick(t, dis) : ambPill(t.homeRoomId, t.homeRoomName)}${hasPriv(t) ? ' ' + identPill(t) : ''}${offPill(t)}</td>
       <td class="nw t-times"><span class="tl t-plan"><i>termín</i> ${plannedBadge(t, now)}</span><span class="tl"><i>u sestry</i> ${t.nurseCalledAt ? `<b>${esc(fmtTime(t.nurseCalledAt))}</b>` : '<span class="hint" title="Pacient nebol u sestry">—</span>'}</span><span class="tl"><i>k lekárovi</i> <b>${esc(fmtTime(t.toDoctorAt))}</b></span><span class="tl t-wait"><i>čaká</i> ${waitBadge(t, t.toDoctorAt || t.createdAt, now)}</span></td>
       <td class="actions"><div class="acts">
         <button class="btn btn-sm btn-primary needs-online" data-act="call" data-id="${t.id}" ${dis} title="Vyvolať k lekárovi – na TV sa ukáže lekár">Vyvolať k lekárovi${i > 0 ? '…' : ''}</button>
         <button class="btn btn-sm needs-online" data-act="done" data-id="${t.id}" ${dis} title="Ukončiť pacienta bez vyvolania (napr. pri omyle) – dá sa vrátiť v zozname Ukončení a neprítomní">✓ Ukončený</button>
         <button class="btn btn-sm needs-online" data-act="absent" data-id="${t.id}" ${dis} title="Pacient neprišiel alebo odišiel">⊘ Neprítomný</button>
+        ${offBtn(t, dis)}
         ${nurse ? `<button class="btn btn-sm needs-online" data-act="to-nurse" data-id="${t.id}" ${dis} title="Pacient sa vráti do radu k sestre (tabuľka Čakajú na sestru)">← Späť k sestre</button>
         <button class="btn btn-sm needs-online" data-act="edit" data-id="${t.id}" ${dis} title="Upraviť číslo, ambulanciu, typ alebo to, ku komu pacient ide">✎ Upraviť</button>` : ''}
       </div></td></tr>`).join('');
@@ -559,7 +569,7 @@
         ${nurse ? `<button class="btn btn-sm needs-online" data-act="move-room" data-id="${t.id}" ${dis} title="Pacient musí ísť do inej ambulancie (napr. k inému lekárovi) – odíde do čakárne a zaradí sa do jej radu">⇄ Zmeniť ambulanciu</button>` : ''}
       </div></td></tr>`;
     const calledRow = (t) => (t.stage === 'final' ? finalRow(t) : `<tr data-ticket="${t.id}" class="${roomColor(t.roomId)}">
-      <td class="code">${esc(t.code)}</td><td class="c-room">${stagePill(t)} ${t.roomName ? ambPill(t.roomId, t.roomName) : ''}${hasPriv(t) ? ' ' + identPill(t) : ''}</td><td class="c-time">vyvolaný ${esc(fmtTime(t.calledAt))}</td>
+      <td class="code">${esc(t.code)}</td><td class="c-room">${stagePill(t)} ${t.roomName ? ambPill(t.roomId, t.roomName) : ''}${hasPriv(t) ? ' ' + identPill(t) : ''}${offPill(t)}</td><td class="c-time">vyvolaný ${esc(fmtTime(t.calledAt))}</td>
       <td class="c-count">${t.callCount}×</td>
       <td class="actions"><div class="acts">
         ${nurse && t.stage !== 'doctor' ? `<button class="btn btn-sm btn-primary needs-online" data-act="to-doctor" data-id="${t.id}" ${dis} title="Pacient ide von do čakárne a lekár si ho vyvolá – na TV sa ukáže lekár">→ K lekárovi</button>
@@ -568,7 +578,8 @@
         ${nurse && t.stage !== 'doctor' ? `<button class="btn btn-sm needs-online" data-act="done" data-id="${t.id}" ${dis} title="Pacient odchádza bez lekára">✓ Ukončený bez lekára</button>` : ''}
         <button class="btn btn-sm needs-online" data-act="recall" data-id="${t.id}" ${dis} title="Zopakovať vyvolanie na obrazovke">🔔 Zopakovať</button>
         <button class="btn btn-sm needs-online" data-act="absent" data-id="${t.id}" ${dis} title="Pacient neprišiel alebo odišiel">⊘ Neprítomný</button>
-        <button class="btn btn-sm btn-ghost needs-online" data-act="requeue" data-id="${t.id}" ${dis} title="Vrátiť medzi čakajúcich">↩ Vrátiť</button>
+ <button class="btn btn-sm btn-ghost needs-online" data-act="requeue" data-id="${t.id}" ${dis} title="Vrátiť medzi čakajúcich">↩ Vrátiť</button>
+        ${offBtn(t, dis)}
         ${nurse ? `<button class="btn btn-sm btn-ghost needs-online" data-act="note" data-id="${t.id}" ${dis} title="Typ pacienta a identifikátor (vidí len personál)">🏷 Identifikátor</button>` : ''}
         ${nurse ? `<button class="btn btn-sm needs-online" data-act="move-room" data-id="${t.id}" ${dis} title="Pacient musí ísť do inej ambulancie (napr. k inému lekárovi) – odíde do čakárne a zaradí sa do jej radu">⇄ Zmeniť ambulanciu</button>` : ''}
       </div></td></tr>`);
@@ -584,13 +595,14 @@
     const tm = (v) => (v ? esc(fmtTime(v)) : '<span class="hint">—</span>');
     const finRows = finished.slice(0, 60).map((t) => `<tr data-ticket="${t.id}">
       <td class="code">${esc(t.code)}</td><td><span class="badge b-${t.status}">${esc(STATUS_TEXT[t.status])}</span></td>
-      <td class="f-pat">${hasPriv(t) ? identPill(t) : '<span class="hint">—</span>'}</td>
+      <td class="f-pat">${hasPriv(t) ? identPill(t) : '<span class="hint">—</span>'}${offPill(t)}</td>
       <td>${t.roomName || t.homeRoomName ? ambPill(t.roomName ? t.roomId : t.homeRoomId, t.roomName || t.homeRoomName) : ''}</td>
       <td class="nw">${t.plannedAt ? `<b>${esc(fmtTime(t.plannedAt))}</b>` : '<span class="hint">—</span>'}</td>
       <td class="nw">${tm(t.createdAt)}</td><td class="nw">${tm(t.nurseCalledAt)}</td><td class="nw">${tm(t.toDoctorAt)}</td>
       <td class="nw">${tm(t.stage === 'doctor' || t.stage === 'final' ? t.calledAt : null)}</td><td class="nw">${tm(t.finalAt)}</td><td class="nw"><b>${tm(t.finishedAt)}</b></td>
       <td class="actions"><div class="acts"><button class="btn btn-sm btn-ghost needs-online" data-act="requeue" data-id="${t.id}" ${dis} title="Vrátiť medzi čakajúcich">↩ Vrátiť</button>
-        ${nurse && t.status !== 'cancelled' ? `<button class="btn btn-sm needs-online" data-act="move-room" data-id="${t.id}" ${dis} title="Opraviť ambulanciu, v ktorej pacient bol (aj v štatistikách)">⇄ Ambulancia</button>` : ''}</div></td></tr>`).join('');
+        ${nurse && t.status !== 'cancelled' ? `<button class="btn btn-sm needs-online" data-act="move-room" data-id="${t.id}" ${dis} title="Opraviť ambulanciu, v ktorej pacient bol (aj v štatistikách)">⇄ Ambulancia</button>` : ''}
+        ${offBtn(t, dis, 'Mimo štatistík')}</div></td></tr>`).join('');
 
     // ďalší na rade – veľká karta s hlavnou akciou
     const next = waiting[0] || null;
@@ -746,6 +758,12 @@
       case 'back-to-doctor': return act(() => api(`/api/staff/tickets/${id}/back-to-doctor`, { body: {} }), `${code}: späť k lekárovi`);
       case 'to-doctor-direct': return act(() => api(`/api/staff/tickets/${id}/to-doctor`, { body: { direct: true } }), `${code}: priamo k lekárovi`);
       case 'done': return doneTicket(t);
+      case 'stats-off': return statsOffTicket(t);
+      case 'stats-on': {
+        const ok = await confirmDialog('Vrátiť do štatistík?', `Pacient ${code} sa bude znova počítať do časových štatistík (čakanie, meškanie, časy u sestry a lekára).`, '▶ Vrátiť do štatistík');
+        if (ok) act(() => api(`/api/staff/tickets/${id}/stats-off`, { body: { off: false } }), `${code}: znova v štatistikách`);
+        return;
+      }
       case 'absent': return act(() => api(`/api/staff/tickets/${id}/absent`, { body: {} }), `${code}: Neprítomný`);
       case 'requeue': {
         const ok = await confirmDialog('Vrátiť medzi čakajúcich?', `Číslo ${code} sa vráti do zoznamu čakajúcich podľa pôvodného času príchodu${t && t.status === 'called' ? ' a zmizne z obrazovky v čakárni' : ''}.`, 'Vrátiť');
@@ -1090,6 +1108,42 @@
   }
 
   /**
+   * 2026-11-30 (Pali): odložený pacient – napr. pred zákrokom ide von počkať, aby sa stihol ďalší pacient.
+   * Nevracia sa „späť k sestre“ (skreslilo by to štatistiku); ostáva vo svojom rade (na konci) a do časov sa nepočíta.
+   */
+  async function statsOffTicket(t) {
+    if (!t) return;
+    const reasons = (S.staff && S.staff.statsOffReasons) || [];
+    const called = t.status === 'called' && t.stage !== 'final';
+    const queue = t.stage === 'doctor' || t.stage === 'final' ? 'k lekárovi' : 'k sestre';
+    const finishedT = t.status === 'done' || t.status === 'absent';
+    const res = await modal({
+      title: finishedT ? `Vyradiť zo štatistík – ${t.code}` : `Odložiť pacienta ${t.code}`,
+      okText: finishedT ? 'Vyradiť zo štatistík' : 'Odložiť',
+      body: `<p>${finishedT ? 'Pacient ostane v počte pacientov, ale jeho <b>časy sa do štatistík nebudú počítať</b>.'
+        : `Pacient ${called ? `odíde von do čakárne a zaradí sa <b>na koniec radu ${queue}</b>` : `ostane v rade ${queue}, <b>na konci</b>`} – keď príde na rad, vyvoláte ho ako zvyčajne. Jeho <b>čakanie a časy sa do štatistík nebudú počítať</b> (v počte pacientov ostáva).`}</p>
+        <div class="reason-list" role="radiogroup" aria-label="Prečo pacienta odkladáte">${reasons.map((r, i) => `<label class="reason-opt">
+          <input type="radio" name="m-off" value="${esc(r.id)}" ${i === 0 ? 'checked' : ''}><span><b>${esc(r.label)}</b>${r.hint ? `<small>${esc(r.hint)}</small>` : ''}</span></label>`).join('')}</div>
+        <div class="field reason-other" hidden><label for="m-off-text">Aký dôvod?</label><input id="m-off-text" maxlength="200" autocomplete="off" placeholder="napr. čaká na výsledok odberu"></div>
+        <p class="hint">Dá sa vrátiť tlačidlom ▶ Do štatistík. Nič sa nemaže – v Histórii ostane záznam.</p>`,
+      onOk: async (root) => {
+        if (S.conn !== 'online') throw new Error('Nie je spojenie so serverom.');
+        const picked = root.querySelector('input[name="m-off"]:checked');
+        if (!picked) throw new Error('Vyberte dôvod.');
+        const reasonText = root.querySelector('#m-off-text').value.trim();
+        if (picked.value === 'ine' && !reasonText) throw new Error('Napíšte, aký je iný dôvod.');
+        return api(`/api/staff/tickets/${t.id}/stats-off`, { body: { reason: picked.value, reasonText: picked.value === 'ine' ? reasonText : undefined } });
+      },
+      onOpen: (root) => root.querySelectorAll('input[name="m-off"]').forEach((x) => x.addEventListener('change', () => {
+        const other = root.querySelector('.reason-other');
+        other.hidden = x.value !== 'ine' || !x.checked;
+        if (!other.hidden) root.querySelector('#m-off-text').focus();
+      })),
+    });
+    if (res && res.ticket) toast(`${res.ticket.code}: ${finishedT ? 'mimo štatistík' : 'odložený – čas sa do štatistík nepočíta'}`, 'ok');
+  }
+
+  /**
    * 2026-11-27 (Pali): ukončenie pacienta. Ak pacient nebol u lekára, sestra musí vybrať dôvod
    * (zabudla prekliknúť k lekárovi, omyl, …) – uloží sa do histórie a štatistík.
    */
@@ -1190,7 +1244,7 @@
 
   // ---------- história ----------
   const EV_TEXT = { created: 'Registrácia', planned: 'Plánovaný čas', call: 'Vyvolanie', recall: 'Zopakované vyvolanie', done: 'Ukončený', absent: 'Neprítomný',
-    requeue: 'Vrátený medzi čakajúcich', to_doctor: 'Poslaný k lekárovi', to_nurse: 'Vrátený do radu k sestre', to_final: 'Od lekára k sestre na ukončenie', final_back: 'Z ukončenia späť k lekárovi', moved: 'Zmena ambulancie', edited: 'Zmena čísla', print: 'Tlač lístka', reprint: 'Opakovaná tlač', day_closed: 'Ukončenie dňa', auto_done: '⚠ Automaticky ukončený (zabudnuté ukončenie)', display_cleared: 'Vyčistenie obrazovky' };
+    requeue: 'Vrátený medzi čakajúcich', to_doctor: 'Poslaný k lekárovi', to_nurse: 'Vrátený do radu k sestre', to_final: 'Od lekára k sestre na ukončenie', final_back: 'Z ukončenia späť k lekárovi', moved: 'Zmena ambulancie', edited: 'Zmena čísla', print: 'Tlač lístka', reprint: 'Opakovaná tlač', day_closed: 'Ukončenie dňa', auto_done: '⚠ Automaticky ukončený (zabudnuté ukončenie)', stats_off: 'Odložený – mimo časových štatistík', stats_on: '▶ Vrátený do časových štatistík', display_cleared: 'Vyčistenie obrazovky' };
 
   /**
    * 2026-11-18 (Pali): priebeh v histórii presnejšie – kto pacienta vyvolal (sestra / lekár) a kto ho kam poslal.
@@ -1217,6 +1271,10 @@
       case 'done': { const st = lastStage(), c = wasCalled();
         return (st === 'final' ? 'Ukončený sestrou (po lekárovi)' : st === 'doctor' ? (c ? 'Ukončený u lekára' : 'Ukončený v rade k lekárovi (bez vyvolania)') : st === 'nurse' ? 'Ukončený sestrou (bez lekára)' : 'Ukončený')
           + (doneReasonText(e.note) ? ` <span class="ev-note ev-reason">– dôvod: ${esc(doneReasonText(e.note))}${e.nurse || e.doctor ? who(e.nurse || e.doctor) : ''}</span>` : ''); }
+      case 'stats_off': { const r = ((S.staff && S.staff.statsOffReasons) || []).find((x) => x.id === String(e.note || '').split(':')[0].trim());
+        const txt = r ? (r.id === 'ine' ? String(e.note).slice(String(e.note).indexOf(':') + 1).trim() || r.label : r.label) : e.note;
+        return 'Odložený – mimo časových štatistík' + (txt ? ` <span class="ev-note ev-reason">– ${esc(txt)}</span>` : ''); }
+      case 'requeue': return e.note === 'odložený' ? 'Odložený – odišiel do čakárne' : 'Vrátený medzi čakajúcich';
       case 'absent': { const st = lastStage(); return 'Neprítomný' + (st === 'doctor' ? ' (pri lekárovi)' : st ? ' (pri sestre)' : ''); }
       default: return esc(EV_TEXT[e.type] || e.type) + (e.note && (e.type === 'day_closed' || e.type === 'moved' || e.type === 'edited' || e.type === 'auto_done') ? ` <span class="ev-note">(${esc(e.note)})</span>` : '');
     }
@@ -1296,7 +1354,7 @@
   function liveNow() {
     const ts = (S.staff && S.staff.tickets) || [];
     const w = ts.filter((t) => t.status === 'waiting'), c = ts.filter((t) => t.status === 'called');
-    const oldest = (list, f) => { const xs = list.map(f).filter(Boolean).sort(); return xs.length ? Math.max(0, Math.round((Date.now() - new Date(xs[0]).getTime()) / 60000)) : null; };
+    const oldest = (list, f) => { const xs = list.filter((t) => !t.statsOff).map(f).filter(Boolean).sort(); return xs.length ? Math.max(0, Math.round((Date.now() - new Date(xs[0]).getTime()) / 60000)) : null; };
     const wn = w.filter((t) => (t.stage || 'nurse') === 'nurse'), wd = w.filter((t) => t.stage === 'doctor');
     const k = (n, label, extra) => `<div class="stats-kpi live"><b>${n}</b><span>${label}${extra != null && n ? `<br>najdlhšie ${fmtMin(extra)}` : ''}</span></div>`;
     return `<section class="card live-now" id="live-now"><h2>Práve teraz</h2><div class="stats-kpis">
@@ -1314,7 +1372,7 @@
     if (!names.length) return '';
     const now = Date.now();
     // aktuálne meškanie = ako dlho po termíne (alebo po neskoršom príchode) ešte pacient čaká na vstup k lekárovi
-    const late = (t) => { if (!t.plannedAt) return null; const from = Math.max(new Date(t.plannedAt).getTime(), new Date(t.createdAt).getTime() || 0); return Math.round((now - from) / 60000); };
+    const late = (t) => { if (!t.plannedAt || t.statsOff) return null; const from = Math.max(new Date(t.plannedAt).getTime(), new Date(t.createdAt).getTime() || 0); return Math.round((now - from) / 60000); };
     const row = (n) => {
       const W = w.filter((t) => room(t) === n), C = c.filter((t) => room(t) === n);
       const wn = W.filter((t) => (t.stage || 'nurse') === 'nurse').length, wd = W.filter((t) => t.stage === 'doctor').length;
@@ -1556,6 +1614,7 @@
         ${grp !== 'nurse' ? '<th class="num">Ø mešk. k lekárovi</th><th class="num">Max. k lekárovi</th><th class="num">K lekárovi &gt; 15 min</th>' : ''}
         <th class="num">${G.exam}</th>${grp === 'room' ? '<th class="num">Ø u sestry</th><th class="num">Ø čak. na lekára</th><th class="num">Ø u lekára</th>' : ''}<th class="num" title="Pacient ostal neukončený a server ho po 2 hodinách ukončil sám">Zabudnuté ukončenie</th></tr></thead>
         <tbody>${r.doctors.map((d) => row(d)).join('')}${r.doctors.length > 1 ? row({ ...t, doctor: 'Spolu' }, 'total') : ''}</tbody></table></div>
+        ${t.statsOff ? `<p class="nurse-only"><b>${t.statsOff} mimo časových štatistík</b> (odložení pacienti, napr. čakali na zákrok) – sú v počte pacientov, ale ich čakanie, meškanie a časy sa nepočítajú.</p>` : ''}
         ${r.nurseOnly ? `<p class="nurse-only"><b>+ ${r.nurseOnly} len u sestry</b> (k lekárovi nešli, lekárom sa nepočítajú)${(r.nurseOnlyReasons || []).length ? ' – prečo: ' + r.nurseOnlyReasons.map((x) => `${esc(x.reason)} <b>${x.count}</b>`).join(' · ') : ''}</p>` : ''}
         <p class="hint">${r.twoStepSince ? `Od ${esc(fmtDay(r.twoStepSince))} má návšteva dva kroky – najprv sestra (čas objednania = vstup k sestre), potom lekár.
           Lekárovi sa počíta čakanie od „K lekárovi“ po jeho vyvolanie a čas u neho. <b>Meškanie k sestre</b> = vstup pacienta k sestre oproti termínu, <b>meškanie k lekárovi</b> = vyvolanie lekárom oproti termínu (ak pacient prišiel neskôr, od príchodu) – to je meškanie, ktoré pacient reálne pocíti. Priemer zahŕňa aj pacientov vzatých skôr (predstih ho znižuje), preto pozri aj maximum a počet nad 15 min.
