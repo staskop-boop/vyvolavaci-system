@@ -1644,10 +1644,17 @@
     const fl = report ? report.findings : [];
     const navrhy = fl.filter((f) => f.level === 'navrh');
     const ostatne = fl.filter((f) => f.level !== 'navrh');
+    const pricinaDna = new Map((a.pricinyDni || []).map((p) => [p.day, p]));
+    const causeForm = (day, guess, id) => `<form class="row day-cause" data-cause-day="${esc(day)}" style="gap:8px">
+        <select class="dc-cause" aria-label="Príčina meškania ${esc(fmtDay(day))}">${Object.entries(a.priciny || {}).map(([k, v]) => `<option value="${k}" ${k === guess ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+        <input type="text" class="dc-note" maxlength="200" placeholder="poznámka, napr. meškali vlaky (bez mien pacientov)" style="flex:1;min-width:200px" aria-label="Poznámka k príčine">
+        <button class="btn btn-sm btn-primary" type="submit"${id ? ` id="${id}"` : ''}>Zapísať príčinu</button></form>`;
     const item = (f) => {
       const [lbl, cls, ico] = LEVEL[f.level] || LEVEL.info;
       const ag = (a.agents.find((x) => x.id === f.agent) || {}).name || '';
-      const btns = f.action && f.status === 'novy' && report.id === (a.latest && a.latest.id)
+      const btns = f.action && f.action.type === 'pricina'
+        ? (pricinaDna.has(f.action.day) ? `<span class="badge">Príčina zapísaná: ${esc(pricinaDna.get(f.action.day).label)}</span>` : causeForm(f.action.day, f.action.guess))
+        : f.action && f.status === 'novy' && report.id === (a.latest && a.latest.id)
         ? `<div class="row" style="gap:8px"><button class="btn btn-sm btn-primary" type="button" data-finding="${f.id}" data-do="apply">Použiť – nastaviť ${f.action.to} min</button>
             <button class="btn btn-sm" type="button" data-finding="${f.id}" data-do="dismiss">Odmietnuť</button></div>`
         : f.status ? `<span class="badge">${esc(STATUS[f.status] || f.status)}</span>` : '';
@@ -1669,6 +1676,16 @@
         ${navrhy.length ? navrhy.map(item).join('') : `<div class="empty">Žiadny návrh na zmenu. ${report.summary.includes('skoro') ? `Návrh príde, keď bude mať služba aspoň ${a.minN} ukončených návštev so zadanou službou.` : 'Plánované časy zodpovedajú skutočnosti.'}</div>`}
       </section>
       <section class="card stack"><h2>Ďalšie zistenia agentov</h2>${ostatne.length ? ostatne.map(item).join('') : '<div class="empty">Bez ďalších zistení.</div>'}</section>` : ''}
+      <section class="card stack" id="sec-days"><h2>Dni s meškaním – príčiny</h2>
+        <p class="hint">Keď v niektorý deň výrazne meškáme, agent dní zistí, či pacienti prišli neskoro (vonkajšia príčina, napr. vlaky) alebo čakali až u nás.
+          Príčinu zapíšte – deň s vonkajšou príčinou sa nepočíta do vyhodnotenia rozvrhu a agenti v Teams o ňom vedia. Zapísať sa dá aj hneď v ten deň.</p>
+        <div class="row" style="gap:8px;align-items:center"><label for="dc-day">Deň</label><input type="date" id="dc-day" value="${esc(today)}" max="${esc(today)}" style="width:170px"></div>
+        <div id="dc-new">${causeForm(today, 'vonkajsia', 'btn-day-cause')}</div>
+        ${(a.pricinyDni || []).length ? `<div class="stats-scroll"><table class="stats-table" id="tbl-days"><thead><tr><th>Deň</th><th>Príčina</th><th>Poznámka</th><th></th></tr></thead><tbody>
+          ${a.pricinyDni.map((p) => `<tr><td>${esc(fmtDay(p.day))}</td><td>${esc(p.label)}</td><td>${esc(p.note)}</td>
+            <td class="actions"><button class="btn btn-sm" type="button" data-cause-del="${esc(p.day)}">Zmazať</button></td></tr>`).join('')}</tbody></table></div>`
+          : '<div class="empty">Zatiaľ nie je zapísaná žiadna príčina.</div>'}
+      </section>
       <section class="card stack" id="sec-services"><h2>Služby a plánované časy</h2>
         <p class="hint">Plánovaný čas = celý priechod pacienta: od vstupu k sestre, cez lekára a späť k sestre po „Ukončený“. Skutočnosť je medián za obdobie ${esc(fmtDay(from))} – ${esc(fmtDay(today))}
           (len pacienti so zadanou službou). Poisťovne sa nerozlišujú. Názov sa nedá meniť, lebo je uložený pri pacientoch – nepotrebnú službu skryte z ponuky.</p>
@@ -1725,6 +1742,18 @@
       const r = await act(() => api(`/api/admin/agents/reports/${report.id}/findings/${f.id}`, { body: { action: b.dataset.do } }),
         b.dataset.do === 'apply' ? `${f.service}: plánovaný čas je ${f.action.to} min.` : 'Návrh odmietnutý.');
       if (r) renderAgents();
+    }; });
+    $view.querySelectorAll('form.day-cause').forEach((fm) => { fm.onsubmit = async (e) => {
+      e.preventDefault();
+      const day = fm.closest('#dc-new') ? document.getElementById('dc-day').value : fm.dataset.causeDay;
+      if (!day) { toast('⚠ Vyberte deň.', 'error'); return; }
+      const r = await act(() => api(`/api/admin/agents/days/${day}`, { method: 'PUT', body: { cause: fm.querySelector('.dc-cause').value, note: fm.querySelector('.dc-note').value } }),
+        `Príčina meškania ${fmtDay(day)} zapísaná.`);
+      if (r) renderAgents(report && report.id);
+    }; });
+    $view.querySelectorAll('[data-cause-del]').forEach((b) => { b.onclick = async () => {
+      const r = await act(() => api(`/api/admin/agents/days/${b.dataset.causeDel}`, { method: 'PUT', body: { cause: '' } }), 'Príčina zmazaná.');
+      if (r) renderAgents(report && report.id);
     }; });
     $view.querySelectorAll('[data-service-save]').forEach((b) => { b.onclick = async () => {
       const tr = b.closest('tr');
