@@ -1574,10 +1574,10 @@
     const today = (S.staff && S.staff.day) || isoDay(new Date());
     const d0 = new Date(today + 'T12:00:00'); d0.setDate(d0.getDate() - 59);
     const from = isoDay(d0) < '2026-11-23' ? '2026-11-23' : isoDay(d0);
-    let a, services, stats, report, teams;
+    let a, services, stats, report, teams, bot;
     try {
-      [a, services, stats, teams] = await Promise.all([api('/api/admin/agents'), api('/api/admin/services').then((r) => r.services),
-        api(`/api/admin/stats?from=${from}&to=${today}&groupBy=type`), api('/api/admin/agents/teams')]);
+      [a, services, stats, teams, bot] = await Promise.all([api('/api/admin/agents'), api('/api/admin/services').then((r) => r.services),
+        api(`/api/admin/stats?from=${from}&to=${today}&groupBy=type`), api('/api/admin/agents/teams'), api('/api/admin/agents/teams-bot')]);
       report = reportId && reportId !== (a.latest && a.latest.id) ? (await api(`/api/admin/agents/reports/${reportId}`)).report : a.latest;
     } catch (e) { handleError(e); $view.innerHTML = `<div class="alert alert-danger"><div class="grow">${esc(e.message)}</div></div>`; return; }
     if (S.view !== 'agents') return;
@@ -1636,6 +1636,19 @@
           <button class="btn btn-primary" type="submit">Uložiť adresu</button>
           ${teams.configured ? '<button class="btn" type="button" id="btn-teams-test">Poslať skúšobnú správu</button><button class="btn btn-danger" type="button" id="btn-teams-off">Vypnúť</button>' : ''}</form>
       </section>
+      <section class="card stack" id="sec-teams-bot"><h2>Otázky agentom v Teams</h2>
+        <p class="hint">V kanáli napíšete <b>@Agenti</b> a otázku (napr. „Ktorá služba najviac prekračuje plán?“) a hlavný agent odpovie. Odpovedá jazykový model Claude
+          (Anthropic) – dostane len súhrnné čísla o službách a posledné vyhodnotenie, nič o konkrétnych pacientoch. Agent nič nemení, návrhy potvrdzujete tu.
+          Nastavenie: v Teams pri tíme ⋯ → Spravovať tím → Aplikácie → <b>Vytvoriť odchádzajúci webhook</b> (názov Agenti, adresa
+          <code>https://vyvolavaci.adna.sk/api/teams/agenti</code>) – bezpečnostný token, ktorý Teams ukáže, vložte sem. Kľúč Anthropic vytvoríte na console.anthropic.com → API Keys.</p>
+        <p>${bot.token ? '<b>✓ Token z Teams uložený</b>' : '<span class="hint">Token z Teams chýba</span>'} · ${bot.apiKey ? `<b>✓ Kľúč Anthropic uložený</b>${bot.apiKeyEnd ? ` <span class="hint">(…${esc(bot.apiKeyEnd)})</span>` : ''}` : '<span class="hint">Kľúč Anthropic chýba</span>'}
+          ${bot.questions ? ` · otázok spolu: ${bot.questions}` : ''}${bot.lastAt ? ` · posledná odpoveď ${esc(fmtDateTime(bot.lastAt))}` : ''}</p>
+        ${bot.lastError ? `<div class="alert alert-danger"><div class="grow">${esc(bot.lastError.replace(/^⚠\s*/, ''))}</div></div>` : ''}
+        <form class="row" id="f-teams-bot"><input type="password" id="bot-token" placeholder="${bot.token ? 'nový token (prázdne = bez zmeny)' : 'bezpečnostný token z Teams'}" autocomplete="off" style="flex:1;min-width:220px">
+          <input type="password" id="bot-key" placeholder="${bot.apiKey ? 'nový kľúč (prázdne = bez zmeny)' : 'kľúč Anthropic sk-ant-…'}" autocomplete="off" style="flex:1;min-width:220px">
+          <button class="btn btn-primary" type="submit">Uložiť</button>
+          ${bot.token || bot.apiKey ? '<button class="btn btn-danger" type="button" id="btn-bot-off">Vypnúť</button>' : ''}</form>
+      </section>
       <section class="card stack"><h2>Agenti</h2>
         <ul class="agent-list">${a.agents.map((x, i) => `<li><b>${esc(x.name)}</b>${i ? ' <span class="hint">· podlieha hlavnému agentovi</span>' : ' <span class="badge">hlavný</span>'}<div class="hint">${esc(x.role)}</div></li>`).join('')}</ul>
         ${a.history.length ? `<h3>História vyhodnotení</h3><div class="stats-scroll"><table class="stats-table"><thead><tr><th>Kedy</th><th>Spustenie</th><th>Obdobie</th><th class="num">Návrhy</th><th class="num">Čaká na rozhodnutie</th><th></th></tr></thead><tbody>
@@ -1677,6 +1690,21 @@
     if (toff) toff.onclick = async () => {
       if (!(await confirmDialog('Vypnúť Teams?', 'Agenti prestanú posielať zhrnutia do Teams. Návrhy ostanú v Sestre.', 'Vypnúť', true))) return;
       const r = await act(() => api('/api/admin/agents/teams', { method: 'PUT', body: { url: '' } }), 'Teams vypnuté.');
+      if (r) renderAgents(report && report.id);
+    };
+    document.getElementById('f-teams-bot').onsubmit = async (e) => {
+      e.preventDefault();
+      const b = {};
+      if (val('bot-token')) b.token = val('bot-token');
+      if (val('bot-key')) b.apiKey = val('bot-key');
+      if (!Object.keys(b).length) { toast('Vložte token z Teams alebo kľúč Anthropic.', 'error'); return; }
+      const r = await act(() => api('/api/admin/agents/teams-bot', { method: 'PUT', body: b }), 'Uložené. Vyskúšajte v Teams napísať @Agenti a otázku.');
+      if (r) renderAgents(report && report.id);
+    };
+    const boff = document.getElementById('btn-bot-off');
+    if (boff) boff.onclick = async () => {
+      if (!(await confirmDialog('Vypnúť otázky v Teams?', 'Token aj kľúč Anthropic sa zo servera vymažú. Agenti prestanú odpovedať v Teams.', 'Vypnúť', true))) return;
+      const r = await act(() => api('/api/admin/agents/teams-bot', { method: 'PUT', body: { token: '', apiKey: '' } }), 'Otázky v Teams vypnuté.');
       if (r) renderAgents(report && report.id);
     };
     document.getElementById('f-service').onsubmit = async (e) => {

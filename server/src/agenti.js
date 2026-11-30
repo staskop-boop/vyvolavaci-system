@@ -307,6 +307,21 @@ async function posliDoTeams(db, rep, { test = false, fetchImpl = globalThis.fetc
   return { ok, error };
 }
 
+/** Odpoveď hlavného agenta na otázku z Teams, ktorá nestihla 5 s limit – pošle sa do kanála cez Workflows. */
+async function posliTextDoTeams(db, nadpis, text, { fetchImpl = globalThis.fetch } = {}) {
+  const c = teamsConfig(db);
+  if (!c.url) return { ok: false };
+  const card = { type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: {
+    $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', msteams: { width: 'Full' },
+    body: [{ type: 'TextBlock', text: 'Hlavný agent AdNa', weight: 'Bolder', color: 'Attention', wrap: true },
+      { type: 'TextBlock', text: nadpis, isSubtle: true, spacing: 'None', wrap: true }, { type: 'TextBlock', text, wrap: true }] } }] };
+  try {
+    const res = await fetchImpl(c.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(card), signal: AbortSignal.timeout(15000) });
+    if (!res.ok) log.warn('Odpoveď agenta do Teams zlyhala', { status: res.status });
+    return { ok: res.ok };
+  } catch (e) { log.warn('Odpoveď agenta do Teams zlyhala', { error: e.message }); return { ok: false }; }
+}
+
 /** Denné automatické spustenie + odoslanie do Teams (ak je nastavené). */
 function moznoATeams(store, now, opts) {
   const rep = mozno(store, now);
@@ -314,4 +329,4 @@ function moznoATeams(store, now, opts) {
   return rep;
 }
 
-module.exports = { AGENTI, MIN_N, hlavnyAgent, prehlad, rozhodni, mozno, moznoATeams, getReport, teamsStav, nastavTeams, posliDoTeams, teamsKarta };
+module.exports = { AGENTI, MIN_N, hlavnyAgent, prehlad, rozhodni, mozno, moznoATeams, getReport, teamsStav, nastavTeams, posliDoTeams, posliTextDoTeams, teamsKarta };
