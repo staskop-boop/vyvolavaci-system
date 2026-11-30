@@ -114,6 +114,9 @@ const BASE_SERVICES = [
   ['Vstupné vyšetrenie pred vyhotovením AVF (dialyzačného prístupu)', 30],
 ];
 
+/** Staré názvy tej istej služby – v štatistikách a u agentov sa počítajú pod novým názvom (2026-11-30, Pali). */
+const SERVICE_ALIAS = { 'Vstup': 'Vstupné vyšetrenie' };
+
 /**
  * 2026-11-27 (Pali): keď sestra ukončí pacienta, ktorý nebol u lekára, musí vybrať dôvod.
  * V udalosti „done“ sa ukladá id (note), pri „ine“ aj text („ine: …“). Poradie = poradie v ponuke.
@@ -144,6 +147,7 @@ class Store extends EventEmitter {
     this.currentDay = clock.today();
     this.seed();
     this.ensureServices();
+    this.fixServices();
     this.clearOldStaffNotes();
   }
 
@@ -224,6 +228,20 @@ class Store extends EventEmitter {
       const ins = this.db.prepare('INSERT OR IGNORE INTO services (name, planned_min, sort_order, created_at, planned_changed_at) VALUES (?, ?, ?, ?, ?)');
       for (const n of PATIENT_TYPES) ins.run(n, null, ++sort, now, null);
       for (const [n, m] of BASE_SERVICES) ins.run(n, m, ++sort, now, now);
+      this.db.prepare("INSERT INTO settings (key, value) VALUES (?, 'true')").run(key);
+    });
+  }
+
+  /**
+   * 2026-11-30 (Pali): „Vstup“ je to isté ako „Vstupné vyšetrenie“ – z ponuky sa skryje a v štatistikách sa počíta spolu
+   * (uložené údaje pacientov sa nemenia). „AVF“ je kontrola AVF – iná služba ako „pred vyhotovením AVF“, rovnaký čas 30 min.
+   */
+  fixServices() {
+    const key = 'mig-2026-11-30-sluzby-2';
+    if (this.db.prepare('SELECT 1 FROM settings WHERE key = ?').get(key)) return;
+    tx(this.db, () => {
+      this.db.prepare("UPDATE services SET active = 0 WHERE name = 'Vstup'").run();
+      this.db.prepare("UPDATE services SET planned_min = 30, planned_changed_at = ? WHERE name = 'AVF' AND planned_min IS NULL").run(clock.nowIso());
       this.db.prepare("INSERT INTO settings (key, value) VALUES (?, 'true')").run(key);
     });
   }
@@ -1395,7 +1413,7 @@ class Store extends EventEmitter {
         continue;
       }
       if (groupBy === 'nurse' && !(two && x.nurseCall)) continue;
-      let key = groupBy === 'room' ? x.room || 'Neznáma ambulancia' : groupBy === 'type' ? t.patient_type || UNKNOWN : groupBy === 'nurse' ? x.nurse || UNKNOWN : x.doctor || UNKNOWN;
+      let key = groupBy === 'room' ? x.room || 'Neznáma ambulancia' : groupBy === 'type' ? SERVICE_ALIAS[t.patient_type] || t.patient_type || UNKNOWN : groupBy === 'nurse' ? x.nurse || UNKNOWN : x.doctor || UNKNOWN;
       if (keyMap) { key = keyMap(key, UNKNOWN); if (key == null) continue; }   // napr. „ja“ / „ostatní spolu“
       const visitStart = two ? x.nurseCall || x.first : x.first;   // vstup do ambulancie (k sestre)
       // automaticky ukončený pacient: ráta sa ako ukončený, ale časy (u sestry, u lekára) sa z neho nepočítajú

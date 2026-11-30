@@ -42,6 +42,18 @@ test('služby: základné služby s plánovaným časom sú v ponuke, poisťovne
   assert.ok(!r.data.services.some((x) => /VŠZP|Dôvera|UNION|Samoplatca/i.test(x.name)));
   const st = (await admin.get('/api/staff/state')).data;
   assert.ok(st.patientTypes.includes('Vstupné vyšetrenie so záujmom o zákrok v ten istý deň'));
+  assert.ok(!st.patientTypes.includes('Vstup'), '„Vstup“ = Vstupné vyšetrenie – skryté z ponuky');
+  assert.equal(by['Vstup'].active, false);
+  assert.equal(by['AVF'].plannedMin, 30, 'AVF = kontrola AVF, 30 min');
+});
+
+test('štatistiky: staré „Vstup“ sa počíta spolu so „Vstupné vyšetrenie“', async () => {
+  const day = clock.today();
+  const t0 = new Date(Date.now() - 7 * 3600_000).toISOString();
+  visit(day, 'Vstup', t0); visit(day, 'Vstupné vyšetrenie', iso(t0, 40));
+  const r = await admin.get(`/api/admin/stats?from=${day}&to=${day}&groupBy=type`);
+  assert.ok(!r.data.doctors.some((x) => x.doctor === 'Vstup'));
+  assert.equal(r.data.doctors.find((x) => x.doctor === 'Vstupné vyšetrenie').examCount, 2);
 });
 
 test('služby: sestra vyberie novú službu, správca mení čas, skrytá služba nie je v ponuke', async () => {
