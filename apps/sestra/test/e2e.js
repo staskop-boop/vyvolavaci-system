@@ -558,6 +558,13 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await shot(A, '25-statistiky-priebezne');
     await A.click('#stats-form [data-range="29"]');
     await A.locator('#live-now').waitFor();   // obdobie po dnešok je tiež priebežné
+    // 2026-11-30 (Pali): stĺpce Vyradení a Bez termínu – Pacienti = s plán. časom + vyradení + bez termínu
+    await A.locator('.stats-table th', { hasText: 'Vyradení' }).waitFor();
+    { const sums = await A.evaluate(() => { const tb = [...document.querySelectorAll('#stats-out .stats-table')].pop(); const hs = [...tb.querySelectorAll('thead th')].map((x) => x.textContent.trim());
+        const ix = (n) => hs.indexOf(n); return [...tb.querySelectorAll('tbody tr')].map((tr) => { const c = [...tr.children].map((x) => parseInt(x.textContent, 10));
+          return c[ix('Pacienti')] === c[ix('S plán. časom')] + c[ix('Vyradení')] + c[ix('Bez termínu')] || hs.join('|') + ' :: ' + c.join(','); }); });
+      if (!sums.every((x) => x === true)) console.log(sums);
+      assert.ok(sums.length && sums.every((x) => x === true), 'súčty stĺpcov sedia v každom riadku'); }
     // 2026-11-27 (Pali): časy podľa výkonu – podklad na nové časovanie pacientov
     await A.click('[data-group=type]');
     await A.locator('.stats-table th', { hasText: 'Výkon (typ pacienta)' }).waitFor();
