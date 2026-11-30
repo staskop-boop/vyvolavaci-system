@@ -1,0 +1,121 @@
+'use strict';
+// 2026-11-30 (Pali): služby s plánovaným časom celého priechodu a agenti, ktorí navrhujú optimalizáciu časov.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const h = require('./helpers');
+h.freshDataDir();
+const clock = require('../src/clock');
+const agenti = require('../src/agenti');
+
+let s, admin;
+before(async () => { s = await h.start({ kioskRateLimit: 100000 }); admin = await h.setupAndLogin(s); });
+after(() => s.close());
+
+const iso = (base, min) => new Date(Date.parse(base) + min * 60000).toISOString();
+let seq = 1000;
+/** Vloží ukončenú dvojkrokovú návštevu: termín, vstup k sestre, k lekárovi, lekár, na ukončenie, ukončený (minúty od t0). */
+function visit(day, type, t0, { planned = 0, nurse = 0, toDoc = 10, doc = 15, fin = 30, done = 35 } = {}) {
+  const db = s.store.db;
+  const room = s.store.listRooms()[0].id;
+  const n = ++seq;
+  const id = Number(db.prepare(`INSERT INTO tickets (day, seq, code, status, created_at, called_at, call_count, room_id, finished_at, planned_at, patient_type, stage, print_status)
+    VALUES (?, ?, ?, 'done', ?, ?, 2, ?, ?, ?, ?, 'final', 'ok')`).run(day, n, 'T' + n, iso(t0, -20), iso(t0, doc), room, iso(t0, done), iso(t0, planned), type).lastInsertRowid);
+  const ev = db.prepare('INSERT INTO ticket_events (ticket_id, type, at, room_id, stage, doctor, nurse) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  ev.run(id, 'call', iso(t0, nurse), room, 'nurse', null, 'Sestra A');
+  ev.run(id, 'to_doctor', iso(t0, toDoc), room, 'nurse', null, 'Sestra A');
+  ev.run(id, 'call', iso(t0, doc), room, 'doctor', 'MUDr. A', null);
+  ev.run(id, 'to_final', iso(t0, fin), room, 'doctor', 'MUDr. A', null);
+  ev.run(id, 'done', iso(t0, done), room, 'final', null, null);
+  return id;
+}
+
+test('služby: základné služby s plánovaným časom sú v ponuke, poisťovne sa neopakujú', async () => {
+  const r = await admin.get('/api/admin/services');
+  assert.equal(r.status, 200);
+  const by = Object.fromEntries(r.data.services.map((x) => [x.name, x]));
+  assert.equal(by['Vstupné vyšetrenie'].plannedMin, 30);
+  assert.equal(by['Vstupné vyšetrenie so záujmom o zákrok'].plannedMin, 30);
+  assert.equal(by['Vstupné vyšetrenie so záujmom o zákrok v ten istý deň'].plannedMin, 45);
+  assert.equal(by['Vstupné vyšetrenie pred vyhotovením AVF (dialyzačného prístupu)'].plannedMin, 30);
+  assert.ok(by['Kontrola varixy'], 'doterajšie typy pacienta ostávajú');
+  assert.equal(by['Kontrola varixy'].plannedMin, null);
+  assert.ok(!r.data.services.some((x) => /VŠZP|Dôvera|UNION|Samoplatca/i.test(x.name)));
+  const st = (await admin.get('/api/staff/state')).data;
+  assert.ok(st.patientTypes.includes('Vstupné vyšetrenie so záujmom o zákrok v ten istý deň'));
+});
+
+test('služby: sestra vyberie novú službu, správca mení čas, skrytá služba nie je v ponuke', async () => {
+  const st = (await admin.get('/api/staff/state')).data;
+  const r = await admin.post('/api/staff/cards', { cardNo: '77', roomId: st.rooms[0].id, patientType: 'Vstupné vyšetrenie' });
+  assert.ok([200, 201].includes(r.status), JSON.stringify(r.data));
+  const bad = await admin.post('/api/staff/cards', { cardNo: '78', roomId: st.rooms[0].id, patientType: 'Vymyslená služba' });
+  assert.equal(bad.status, 400);
+
+  const nova = await admin.post('/api/admin/services', { name: 'Skleroterapia', plannedMin: 20 });
+  assert.equal(nova.status, 201);
+  assert.equal((await admin.post('/api/admin/services', { name: 'Skleroterapia' })).status, 400, 'duplicitný názov');
+  assert.equal((await admin.put(`/api/admin/services/${nova.data.service.id}`, { plannedMin: 3 })).status, 400, 'príliš krátky čas');
+  const up = await admin.put(`/api/admin/services/${nova.data.service.id}`, { plannedMin: 25, active: false });
+  assert.equal(up.status, 200); assert.equal(up.data.service.plannedMin, 25); assert.equal(up.data.service.active, false);
+  const st2 = (await admin.get('/api/staff/state')).data;
+  assert.ok(!st2.patientTypes.includes('Skleroterapia'));
+});
+
+test('štatistiky výkonov: plánovaný čas a koľko návštev ho prekročilo', async () => {
+  const day = clock.today();
+  const t0 = new Date(Date.now() - 6 * 3600_000).toISOString();
+  visit(day, 'Vstupné vyšetrenie so záujmom o zákrok', t0, { done: 40 });
+  visit(day, 'Vstupné vyšetrenie so záujmom o zákrok', iso(t0, 50), { done: 20, fin: 18 });
+  const r = await admin.get(`/api/admin/stats?from=${day}&to=${day}&groupBy=type`);
+  const d = r.data.doctors.find((x) => x.doctor === 'Vstupné vyšetrenie so záujmom o zákrok');
+  assert.equal(d.plannedMin, 30); assert.equal(d.examCount, 2); assert.equal(d.overPlan, 1);
+});
+
+test('agenti: hlavný agent navrhne predĺženie služby, správca návrh použije', async () => {
+  const day = clock.today();
+  const svc = 'Vstupné vyšetrenie so záujmom o zákrok v ten istý deň';   // plán 45 min
+  const t0 = new Date(Date.now() - 12 * 3600_000).toISOString();
+  // 10 návštev po 60 min, polovica času čakanie na lekára
+  for (let i = 0; i < 10; i++) visit(day, svc, iso(t0, i * 5), { toDoc: 10, doc: 40, fin: 55, done: 60 });
+  const r = await admin.post('/api/admin/agents/run');
+  assert.equal(r.status, 200);
+  const rep = r.data.report;
+  assert.match(rep.summary, /Navrhujem zmeniť plánovaný čas/);
+  const f = rep.findings.find((x) => x.action && x.service === svc);
+  assert.ok(f, 'návrh pre službu');
+  assert.equal(f.action.from, 45); assert.equal(f.action.to, 60); assert.equal(f.status, 'novy');
+  assert.equal(rep.findings[0].level, 'navrh', 'návrhy sú prvé');
+  assert.ok(rep.findings.some((x) => x.agent === 'priebeh' && x.service === svc && /čakanie na lekára/.test(x.title)), 'agent priebehu nájde čakanie na lekára');
+
+  const a = await admin.post(`/api/admin/agents/reports/${rep.id}/findings/${f.id}`, { action: 'apply' });
+  assert.equal(a.status, 200);
+  assert.equal(a.data.report.findings.find((x) => x.id === f.id).status, 'pouzity');
+  const sv = (await admin.get('/api/admin/services')).data.services.find((x) => x.name === svc);
+  assert.equal(sv.plannedMin, 60); assert.ok(sv.plannedChangedAt);
+  assert.equal((await admin.post(`/api/admin/agents/reports/${rep.id}/findings/${f.id}`, { action: 'dismiss' })).status, 409, 'rozhoduje sa len raz');
+
+  const p = await admin.get('/api/admin/agents');
+  assert.equal(p.data.latest.id, rep.id);
+  assert.equal(p.data.agents[0].id, 'hlavny');
+  assert.ok(p.data.agents.length >= 4, 'hlavný agent a pomocní agenti');
+
+  // po zmene plánu ďalšie vyhodnotenie už zmenu nenavrhuje
+  const r2 = (await admin.post('/api/admin/agents/run')).data.report;
+  assert.ok(!r2.findings.some((x) => x.action && x.service === svc));
+  assert.ok(r2.findings.some((x) => x.level === 'ok' && x.service === svc));
+});
+
+test('agenti: denné automatické vyhodnotenie len po 18:00 a raz za deň', () => {
+  const day = clock.today();
+  const ráno = clock.localToIso(day, '09:00'), večer = clock.localToIso(day, '19:00');
+  assert.equal(agenti.mozno(s.store, ráno), null);
+  const r = agenti.mozno(s.store, večer);
+  assert.ok(r && r.trigger === 'auto');
+  assert.equal(agenti.mozno(s.store, clock.localToIso(day, '20:00')), null);
+});
+
+test('agenti: len správca', async () => {
+  const anon = h.client(s.base);
+  assert.equal((await anon.get('/api/admin/agents')).status, 401);
+  assert.equal((await anon.post('/api/admin/agents/run')).status, 401);
+});

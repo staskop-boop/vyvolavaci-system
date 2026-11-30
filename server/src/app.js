@@ -14,6 +14,7 @@ const clock = require('./clock');
 const log = require('./log');
 const { News } = require('./news');
 const { Weather } = require('./weather');
+const agenti = require('./agenti');
 
 const COOKIE = 'adna_session';
 
@@ -213,6 +214,22 @@ function createServer(opts = {}) {
     log.info('Záloha databázy stiahnutá správcom', { userId: req.user.id });
     res.download(tmp, 'adna.db', () => fs.rm(tmp, { force: true }, () => {}));
   });
+  // 2026-11-30 (Pali): služby s plánovaným časom a agenti, ktorí navrhujú optimalizáciu časov (len správca)
+  app.get('/api/admin/services', requireAdmin, (req, res) => res.json({ services: store.listServices() }));
+  app.post('/api/admin/services', requireAdmin, (req, res) => res.status(201).json(store.createService(req.body)));
+  app.put('/api/admin/services/:id', requireAdmin, (req, res) => res.json(store.updateService(id(req), req.body)));
+  app.get('/api/admin/agents', requireAdmin, (req, res) => res.json(agenti.prehlad(database)));
+  app.get('/api/admin/agents/reports/:id', requireAdmin, (req, res) => {
+    const r = agenti.getReport(database, id(req));
+    if (!r) throw new AppError(404, 'NOT_FOUND', 'Vyhodnotenie neexistuje.');
+    res.json({ report: r });
+  });
+  app.post('/api/admin/agents/run', requireAdmin, (req, res) => res.json({ report: agenti.hlavnyAgent(store, { trigger: 'manual' }) }));
+  app.post('/api/admin/agents/reports/:id/findings/:fid', requireAdmin, (req, res) => {
+    const r = agenti.rozhodni(store, id(req), Number(req.params.fid), req.body?.action);
+    if (r.error) throw new AppError(r.status, r.status === 404 ? 'NOT_FOUND' : r.status === 409 ? 'CONFLICT' : 'BAD_REQUEST', r.error);
+    res.json(r);
+  });
   app.get('/api/admin/settings', requireAdmin, (req, res) => res.json(store.getSettings()));
   app.put('/api/admin/settings', requireAdmin, (req, res) => res.json(store.updateSettings(req.body)));
   // skúšobné vyvolanie na TV s hlasitosťou z posuvníka (ešte neuloženou) – správca si ju vyladí podľa čakárne
@@ -366,6 +383,7 @@ function createServer(opts = {}) {
       }
     }, opts.pingMs || 15_000),
     setInterval(() => store.tick(), 20_000),
+    setInterval(() => { try { agenti.mozno(store); } catch (e) { log.warn('Denné vyhodnotenie agentov zlyhalo', { error: e.message }); } }, opts.agentiMs || 600_000),
     setInterval(() => auth.purgeExpired(), 3600_000),
   ];
   timers.forEach((t) => t.unref());

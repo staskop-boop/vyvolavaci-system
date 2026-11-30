@@ -103,6 +103,18 @@ const PATIENT_TYPES = [
 ];
 
 /**
+ * 2026-11-30 (Pali): základné služby ambulancie s plánovaným časom celého priechodu pacienta (od vstupu cez sestru, lekára
+ * a späť na ukončenie). Poisťovne (VŠZP, Dôvera, UNION) ani samoplatca sa nerozlišujú – služba je jedna, čas je rovnaký.
+ * Ďalšie služby a časy mení správca v aplikácii (Služby a návrhy); tento zoznam sa do databázy doplní len raz.
+ */
+const BASE_SERVICES = [
+  ['Vstupné vyšetrenie', 30],
+  ['Vstupné vyšetrenie so záujmom o zákrok', 30],
+  ['Vstupné vyšetrenie so záujmom o zákrok v ten istý deň', 45],
+  ['Vstupné vyšetrenie pred vyhotovením AVF (dialyzačného prístupu)', 30],
+];
+
+/**
  * 2026-11-27 (Pali): keď sestra ukončí pacienta, ktorý nebol u lekára, musí vybrať dôvod.
  * V udalosti „done“ sa ukladá id (note), pri „ine“ aj text („ine: …“). Poradie = poradie v ponuke.
  */
@@ -131,6 +143,7 @@ class Store extends EventEmitter {
     this.printing = new Map(); // ticketId -> Promise (prebiehajúca tlač)
     this.currentDay = clock.today();
     this.seed();
+    this.ensureServices();
     this.clearOldStaffNotes();
   }
 
@@ -198,6 +211,67 @@ class Store extends EventEmitter {
         mark('mig-2026-11-10-lekar-vo-vyvolani');
       });
     }
+  }
+
+  // ---------- služby (výkony) a plánované časy ----------
+  /** Doplní služby do databázy: doterajšie typy pacienta (bez plánovaného času) a základné služby od Paliho (s časom). Raz. */
+  ensureServices() {
+    const key = 'mig-2026-11-30-sluzby';
+    if (this.db.prepare('SELECT 1 FROM settings WHERE key = ?').get(key)) return;
+    tx(this.db, () => {
+      const now = clock.nowIso();
+      let sort = this.db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM services').get().m;
+      const ins = this.db.prepare('INSERT OR IGNORE INTO services (name, planned_min, sort_order, created_at, planned_changed_at) VALUES (?, ?, ?, ?, ?)');
+      for (const n of PATIENT_TYPES) ins.run(n, null, ++sort, now, null);
+      for (const [n, m] of BASE_SERVICES) ins.run(n, m, ++sort, now, now);
+      this.db.prepare("INSERT INTO settings (key, value) VALUES (?, 'true')").run(key);
+    });
+  }
+
+  listServices({ activeOnly = false } = {}) {
+    const used = new Map(this.db.prepare('SELECT patient_type AS n, COUNT(*) AS c FROM tickets WHERE patient_type IS NOT NULL GROUP BY patient_type').all().map((r) => [r.n, r.c]));
+    return this.db.prepare(`SELECT * FROM services ${activeOnly ? 'WHERE active = 1' : ''} ORDER BY sort_order, id`).all()
+      .map((r) => ({ id: r.id, name: r.name, plannedMin: r.planned_min ?? null, active: !!r.active, sortOrder: r.sort_order,
+        plannedChangedAt: r.planned_changed_at || null, used: used.get(r.name) || 0 }));
+  }
+
+  /** Názvy aktívnych služieb – ponuka „Typ pacienta“ pre sestry. */
+  patientTypes() { return this.db.prepare('SELECT name FROM services WHERE active = 1 ORDER BY sort_order, id').all().map((r) => r.name); }
+
+  normPlannedMin(v) {
+    if (v === null || v === '' || v === undefined) return null;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 5 || n > 240) throw bad('Plánovaný čas služby musí byť celé číslo od 5 do 240 minút.');
+    return n;
+  }
+
+  createService(b) {
+    const name = String((b && b.name) || '').replace(/\s+/g, ' ').trim();
+    if (name.length < 2 || name.length > 80) throw bad('Názov služby musí mať 2 až 80 znakov.');
+    if (this.db.prepare('SELECT 1 FROM services WHERE name = ?').get(name)) throw bad('Služba s týmto názvom už existuje.');
+    const m = this.normPlannedMin(b && b.plannedMin);
+    const sort = this.db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS m FROM services').get().m;
+    const now = clock.nowIso();
+    const id = Number(this.db.prepare('INSERT INTO services (name, planned_min, sort_order, created_at, planned_changed_at) VALUES (?, ?, ?, ?, ?)')
+      .run(name, m, sort, now, m != null ? now : null).lastInsertRowid);
+    log.info('Pridaná služba', { name, plannedMin: m });
+    this.changed('services');
+    return { service: this.listServices().find((x) => x.id === id) };
+  }
+
+  /** Mení sa plánovaný čas, poradie a aktívnosť – názov nie (je uložený pri pacientoch v histórii a štatistikách). */
+  updateService(id, b, source = 'správca') {
+    const row = this.db.prepare('SELECT * FROM services WHERE id = ?').get(id);
+    if (!row) throw notFound('Služba neexistuje.');
+    const m = b && 'plannedMin' in b ? this.normPlannedMin(b.plannedMin) : row.planned_min;
+    const active = b && 'active' in b ? (b.active ? 1 : 0) : row.active;
+    let sort = row.sort_order;
+    if (b && 'sortOrder' in b) { sort = Number(b.sortOrder); if (!Number.isInteger(sort) || sort < 0 || sort > 999) throw bad('Poradie musí byť číslo od 0 do 999.'); }
+    const changedAt = m !== row.planned_min ? clock.nowIso() : row.planned_changed_at;
+    this.db.prepare('UPDATE services SET planned_min = ?, active = ?, sort_order = ?, planned_changed_at = ? WHERE id = ?').run(m, active, sort, changedAt, id);
+    if (m !== row.planned_min) log.info('Zmenený plánovaný čas služby', { name: row.name, from: row.planned_min, to: m, source });
+    this.changed('services');
+    return { service: this.listServices().find((x) => x.id === id) };
   }
 
   // ---------- nastavenia ----------
@@ -522,7 +596,7 @@ class Store extends EventEmitter {
   /** Typ pacienta z ponuky; prázdny = nezadaný. */
   normPatientType(v) {
     if (v == null || v === '') return null;
-    if (!PATIENT_TYPES.includes(v)) throw bad('Neznámy typ pacienta – vyberte ho z ponuky.');
+    if (!this.db.prepare('SELECT 1 FROM services WHERE name = ?').get(v)) throw bad('Neznámy typ pacienta – vyberte ho z ponuky.');
     return v;
   }
 
@@ -1199,7 +1273,7 @@ class Store extends EventEmitter {
     return {
       day, serverTime: clock.nowIso(),
       tickets: this.listTickets(day, withNote),
-      patientTypes: PATIENT_TYPES,
+      patientTypes: this.patientTypes(),
       doneReasons: DONE_REASONS,
       counts: this.counts(day),
       rooms: this.listRooms(),
@@ -1367,14 +1441,23 @@ class Store extends EventEmitter {
     }
     const avg = (a) => (a.length ? Math.round(a.reduce((p, c) => p + c, 0) / a.length) : null);
     const median = (a) => { if (!a.length) return null; const b = [...a].sort((p, q) => p - q); const m = b.length >> 1; return Math.round(b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2); };
+    const pctl = (a, q) => { if (!a.length) return null; const b = [...a].sort((p, r) => p - r); return Math.round(b[Math.min(b.length - 1, Math.ceil(q * b.length) - 1)]); };
     const out = (s) => ({ doctor: s.doctor, patients: s.patients, done: s.done, absent: s.absent, open: s.open, days: s.days.size, rooms: [...s.rooms],
       avgWait: avg(s.waits), medianWait: median(s.waits), maxWait: s.waits.length ? Math.round(Math.max(...s.waits)) : null,
       planned: s.delays.length, avgDiff: avg(s.delays), avgDelay: avg(s.delays.map((d) => Math.max(0, d))), maxDelay: s.delays.length ? Math.round(Math.max(0, ...s.delays)) : null,
       onTime: s.onTime, late15: s.late15,
       docPlanned: s.docDelays.length, avgDocDiff: avg(s.docDelays), maxDocDelay: s.docDelays.length ? Math.round(Math.max(0, ...s.docDelays)) : null, docLate15: s.docLate15,
-      avgExam: avg(s.exams), medianExam: median(s.exams),
+      avgExam: avg(s.exams), medianExam: median(s.exams), examCount: s.exams.length, p80Exam: pctl(s.exams, 0.8),
       avgNurse: avg(s.nurseTimes), avgDoctorWait: avg(s.doctorWaits), avgDoctor: avg(s.doctorTimes), medianNurse: median(s.nurseTimes), medianDoctor: median(s.doctorTimes), medianDoctorWait: median(s.doctorWaits), toDoctor: s.toDoctor, direct: s.direct, forgot: s.forgot });
-    const doctors = [...groups.values()].filter((s) => s !== all).map(out)
+    // 2026-11-30 (Pali): pri výkonoch aj plánovaný čas služby a koľko návštev ho prekročilo (celá návšteva = celý priechod)
+    const plan = groupBy === 'type' ? new Map(this.db.prepare('SELECT name, planned_min FROM services').all().map((r) => [r.name, r.planned_min])) : null;
+    const withPlan = (s) => {
+      const o = out(s);
+      if (!plan) return o;
+      const pm = plan.get(s.doctor) ?? null;
+      return { ...o, plannedMin: pm, overPlan: pm != null ? s.exams.filter((x) => x > pm).length : null };
+    };
+    const doctors = [...groups.values()].filter((s) => s !== all).map(withPlan)
       .sort((a, b) => (a.doctor === UNKNOWN) - (b.doctor === UNKNOWN) || b.patients - a.patients || a.doctor.localeCompare(b.doctor, 'sk'));
     const since = this.db.prepare("SELECT MIN(t.day) AS d FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id WHERE e.doctor IS NOT NULL").get();
     const twoSince = this.db.prepare("SELECT MIN(t.day) AS d FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id WHERE e.stage IS NOT NULL").get();

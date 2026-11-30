@@ -1,0 +1,238 @@
+'use strict';
+/**
+ * 2026-11-30 (Pali): agenti, ktorí pravidelne prehodnocujú plánované dĺžky služieb a navrhujú optimalizáciu procesov a časov.
+ *
+ * Hlavný agent (koordinátor) spustí pomocných agentov, ich zistenia zoradí podľa dôležitosti, napíše zhrnutie
+ * a uloží vyhodnotenie (tabuľka agent_reports). Správca ho vidí v Sestre na karte „Služby a návrhy“ a návrh
+ * na zmenu dĺžky služby môže jedným tlačidlom použiť alebo odmietnuť – agent sám nič nemení.
+ *
+ * Všetko beží priamo na serveri ambulancie z anonymných časov (bez identifikátorov pacientov) – žiadne údaje neodchádzajú von.
+ */
+const clock = require('./clock');
+const log = require('./log');
+
+const STATS_OD = '2026-11-23';   // ostrý štart štatistík (Pali)
+const OKNO_DNI = 60;              // vyhodnocuje sa posledných 60 dní
+const MIN_N = 8;                  // najmenej toľko ukončených návštev, aby agent navrhol zmenu dĺžky služby
+const MIN_ZMENA = 5;              // návrh len vtedy, keď sa líši aspoň o 5 minút
+const AUTO_HODINA = 18;           // denné automatické vyhodnotenie po 18:00 (ak bol v ten deň niekto vyvolaný)
+const UNKNOWN = 'Výkon nezadaný';
+
+const hourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Bratislava', hour: '2-digit', hourCycle: 'h23' });
+const localHour = (iso) => Number(hourFmt.format(new Date(iso)));
+const r5 = (m) => Math.max(5, Math.round(m / 5) * 5);
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+const minTxt = (m) => `${m} min`;
+const addDays = (day, n) => new Date(Date.parse(day + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+
+/** Popis agentov pre správcu (karta Služby a návrhy). */
+const AGENTI = [
+  { id: 'hlavny', name: 'Hlavný agent', role: 'Koordinuje ostatných agentov, zoradí ich zistenia podľa dôležitosti a pripraví zhrnutie s návrhmi.' },
+  { id: 'dlzky', name: 'Agent dĺžok služieb', role: 'Porovná plánovaný čas každej služby so skutočným celým priechodom pacienta (od vstupu k sestre po ukončenie) a navrhne nový čas.' },
+  { id: 'priebeh', name: 'Agent priebehu návštevy', role: 'Rozloží návštevu na čas u sestry, čakanie na lekára a čas u lekára – hľadá, kde sa stráca čas.' },
+  { id: 'rozvrh', name: 'Agent rozvrhu', role: 'Sleduje meškanie vstupu k sestre oproti termínu podľa hodín dňa – kde treba v rozvrhu rezervu.' },
+  { id: 'udaje', name: 'Agent kvality údajov', role: 'Stráži, či sú údaje spoľahlivé: zadaný typ pacienta (služba), zabudnuté ukončenia, dostatok návštev.' },
+];
+
+// ---------- pomocní agenti ----------
+
+/** Plánovaný čas služby vs. skutočný celý priechod (medián). */
+function agentDlzky({ typy, sluzby }) {
+  const out = [];
+  for (const sv of sluzby.filter((x) => x.active)) {
+    const d = typy.find((x) => x.doctor === sv.name);
+    const n = d ? d.examCount : 0;
+    if (n < MIN_N) {
+      if (sv.plannedMin != null && n > 0) out.push({ agent: 'dlzky', level: 'info', service: sv.name,
+        title: `${sv.name}: zatiaľ málo údajov`, text: `Ukončených návštev s celým priechodom: ${n} z potrebných ${MIN_N}. Návrh príde, keď ich bude dosť.` });
+      continue;
+    }
+    const navrh = r5(d.medianExam);
+    const nad = sv.plannedMin != null ? pct(d.overPlan || 0, n) : null;
+    const fakty = `Skutočne: medián ${minTxt(d.medianExam)}, priemer ${minTxt(d.avgExam)}, 80 % návštev do ${minTxt(d.p80Exam)} (z ${n} návštev).`;
+    if (sv.plannedMin == null) {
+      out.push({ agent: 'dlzky', level: 'navrh', service: sv.name, score: n * 10,
+        title: `${sv.name}: nastaviť plánovaný čas ${minTxt(navrh)}`, text: `Služba nemá plánovaný čas. ${fakty}`,
+        action: { type: 'plannedMin', serviceId: sv.id, from: null, to: navrh } });
+      continue;
+    }
+    const diff = navrh - sv.plannedMin;
+    if (Math.abs(diff) >= MIN_ZMENA) {
+      out.push({ agent: 'dlzky', level: 'navrh', service: sv.name, score: Math.abs(diff) * n,
+        title: `${sv.name}: ${diff > 0 ? 'predĺžiť' : 'skrátiť'} z ${minTxt(sv.plannedMin)} na ${minTxt(navrh)}`,
+        text: `${fakty} Plánovaný čas ${minTxt(sv.plannedMin)} prekročilo ${nad} % návštev. `
+          + (diff > 0 ? 'Krátky plán spôsobuje, že ďalší objednaní pacienti čakajú.' : 'Dlhší plán znamená nevyužitý čas ambulancie – dá sa objednať viac pacientov.'),
+        action: { type: 'plannedMin', serviceId: sv.id, from: sv.plannedMin, to: navrh } });
+    } else {
+      out.push({ agent: 'dlzky', level: 'ok', service: sv.name, title: `${sv.name}: plánovaný čas ${minTxt(sv.plannedMin)} sedí`,
+        text: `${fakty} Rozdiel od plánu je menší ako ${MIN_ZMENA} min.` });
+    }
+  }
+  return out;
+}
+
+/** Kde sa v návšteve stráca čas: u sestry, čakanie na lekára, u lekára. */
+function agentPriebeh({ typy, spolu }) {
+  const out = [];
+  const rows = [...typy.filter((d) => d.doctor !== UNKNOWN && d.examCount >= MIN_N), ...(spolu && spolu.examCount >= MIN_N ? [{ ...spolu, doctor: 'Všetky služby spolu' }] : [])];
+  for (const d of rows) {
+    const full = d.medianExam;
+    if (!full) continue;
+    const w = d.medianDoctorWait, sN = d.medianNurse, dc = d.medianDoctor;
+    const parts = `u sestry ${sN ?? '–'} min, čakanie na lekára ${w ?? '–'} min, u lekára ${dc ?? '–'} min (mediány, celá návšteva ${full} min)`;
+    if (w != null && w >= 10 && w / full >= 0.25) {
+      out.push({ agent: 'priebeh', level: 'pozor', service: d.doctor, score: w * d.examCount,
+        title: `${d.doctor}: ${pct(w, full)} % návštevy je čakanie na lekára`,
+        text: `Rozloženie: ${parts}. Pacient je hotový u sestry, ale lekár ešte nie je voľný. Zvážte zladiť tempo sestry a lekára – napr. brať pacienta k sestre neskôr, `
+          + 'keď lekár končí s predchádzajúcim, alebo pri tejto službe dať lekárovi v rozvrhu viac času.' });
+    } else if (sN != null && dc != null && sN > dc * 1.5 && sN >= 15) {
+      out.push({ agent: 'priebeh', level: 'pozor', service: d.doctor, score: sN * d.examCount,
+        title: `${d.doctor}: sestra trávi s pacientom viac času ako lekár`,
+        text: `Rozloženie: ${parts}. Ak sa časť práce sestry dá pripraviť vopred (papiere, odbery, príprava), návšteva sa skráti.` });
+    }
+  }
+  return out;
+}
+
+/** Meškanie vstupu k sestre oproti termínu podľa hodiny termínu. */
+function agentRozvrh({ db, from, to }) {
+  const rows = db.prepare(`SELECT t.id, t.planned_at, t.created_at, MIN(e.at) AS vstup FROM tickets t
+    JOIN ticket_events e ON e.ticket_id = t.id AND e.type IN ('call','recall') AND (e.stage IS NULL OR e.stage IN ('nurse','doctor'))
+    WHERE t.day BETWEEN ? AND ? AND t.planned_at IS NOT NULL GROUP BY t.id`).all(from, to);
+  const byH = new Map();
+  for (const r of rows) {
+    const d = (Date.parse(r.vstup) - Math.max(Date.parse(r.planned_at), Date.parse(r.created_at) || 0)) / 60000;
+    if (!(d > -8 * 60 && d < 8 * 60)) continue;
+    const h = localHour(r.planned_at);
+    if (!byH.has(h)) byH.set(h, []);
+    byH.get(h).push(d);
+  }
+  const hodiny = [...byH.entries()].filter(([, a]) => a.length >= 5).map(([h, a]) => ({ h, n: a.length, avg: Math.round(a.reduce((p, c) => p + Math.max(0, c), 0) / a.length) }))
+    .sort((a, b) => a.h - b.h);
+  const out = [];
+  const zle = hodiny.filter((x) => x.avg > 15);
+  for (const x of zle) {
+    out.push({ agent: 'rozvrh', level: 'pozor', score: x.avg * x.n,
+      title: `Termíny ${x.h}:00–${x.h + 1}:00 meškajú v priemere ${x.avg} min`,
+      text: `Z ${x.n} pacientov s termínom v tejto hodine išli k sestre v priemere o ${x.avg} min neskôr. Zvážte v predchádzajúcej hodine rezervu (voľný termín) alebo menej objednaných.` });
+  }
+  if (hodiny.length >= 3) {
+    const prva = hodiny[0], posl = hodiny[hodiny.length - 1];
+    if (posl.avg - prva.avg >= 15) {
+      out.push({ agent: 'rozvrh', level: 'pozor', score: (posl.avg - prva.avg) * 10,
+        title: 'Meškanie sa počas dňa nabaľuje',
+        text: `Ráno (${prva.h}:00) je meškanie ${prva.avg} min, na konci (${posl.h}:00) už ${posl.avg} min. Plánované časy služieb sú zrejme kratšie ako skutočnosť – pozri návrhy na dĺžky služieb, prípadne pridajte rezervu uprostred dňa.` });
+    }
+  }
+  if (!zle.length && hodiny.length) out.push({ agent: 'rozvrh', level: 'ok', title: 'Rozvrh drží', text: `V žiadnej hodine (s aspoň 5 pacientmi) priemerné meškanie k sestre neprekročilo 15 min.` });
+  return out;
+}
+
+/** Spoľahlivosť údajov. */
+function agentUdaje({ typy, spolu, auto }) {
+  const out = [];
+  const total = spolu ? spolu.patients : 0;
+  if (!total) return [{ agent: 'udaje', level: 'info', title: 'Zatiaľ žiadne návštevy', text: 'V hodnotenom období nebol vyvolaný žiadny pacient.' }];
+  const nez = typy.find((d) => d.doctor === UNKNOWN);
+  const p = nez ? pct(nez.patients, total) : 0;
+  if (p >= 15) {
+    out.push({ agent: 'udaje', level: 'pozor', score: p * 20,
+      title: `${p} % pacientov nemá zadanú službu`,
+      text: `${nez.patients} z ${total} vyvolaných pacientov nemá vybraný typ pacienta (službu). Bez neho sa nedá porovnať plán so skutočnosťou – poproste sestry, aby službu vyberali pri každom pacientovi.` });
+  }
+  if (auto > 0) {
+    out.push({ agent: 'udaje', level: auto >= 5 ? 'pozor' : 'info', score: auto * 5,
+      title: `Zabudnuté ukončenia: ${auto}`,
+      text: 'Títo pacienti ostali neukončení a server ich po 2 hodinách ukončil sám – do časov sa nepočítajú. Čím menej ich je, tým presnejšie sú návrhy.' });
+  }
+  if (p < 15 && !auto) out.push({ agent: 'udaje', level: 'ok', title: 'Údaje sú v poriadku', text: `Služba je zadaná pri ${100 - p} % pacientov a žiadne zabudnuté ukončenie.` });
+  return out;
+}
+
+// ---------- hlavný agent ----------
+const PORADIE = { navrh: 0, pozor: 1, info: 2, ok: 3 };
+
+function hlavnyAgent(store, { trigger = 'manual', now = clock.nowIso() } = {}) {
+  const db = store.db;
+  const today = clock.dayOf(new Date(now));
+  const to = today;
+  let from = addDays(today, -(OKNO_DNI - 1));
+  if (from < STATS_OD) from = STATS_OD;
+  if (from > to) from = to;
+  const st = store.doctorStats(from, to, 'type');
+  const ctx = { db, from, to, typy: st.doctors, spolu: st.total, sluzby: store.listServices(),
+    auto: db.prepare("SELECT COUNT(*) AS n FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id WHERE t.day BETWEEN ? AND ? AND e.type = 'auto_done'").get(from, to).n };
+  const findings = [];
+  for (const [id, fn] of [['dlzky', agentDlzky], ['priebeh', agentPriebeh], ['rozvrh', agentRozvrh], ['udaje', agentUdaje]]) {
+    try { findings.push(...fn(ctx)); }
+    catch (e) { log.warn('Agent zlyhal', { agent: id, error: e.message }); findings.push({ agent: id, level: 'info', title: 'Agent sa nedokončil', text: `⚠ Chyba pri vyhodnotení: ${e.message}` }); }
+  }
+  findings.sort((a, b) => PORADIE[a.level] - PORADIE[b.level] || (b.score || 0) - (a.score || 0));
+  findings.forEach((f, i) => { f.id = i + 1; f.status = f.action ? 'novy' : null; delete f.score; });
+
+  const navrhy = findings.filter((f) => f.level === 'navrh');
+  const pozor = findings.filter((f) => f.level === 'pozor');
+  const n = st.total.patients;
+  const sDatami = st.doctors.filter((d) => d.doctor !== UNKNOWN && d.examCount >= MIN_N).length;
+  let summary = `Vyhodnotené obdobie ${fmt(from)} – ${fmt(to)}: ${n} vyvolaných pacientov, ${st.total.examCount} s celým priechodom. `;
+  if (!sDatami) summary += `Zatiaľ žiadna služba nemá ${MIN_N} ukončených návštev – na návrhy dĺžok je ešte skoro. Dôležité je, aby sestry pri každom pacientovi vyberali službu. `;
+  else summary += `Dostatok údajov má ${sDatami} ${sDatami === 1 ? 'služba' : sDatami < 5 ? 'služby' : 'služieb'}. `;
+  if (navrhy.length) summary += `Navrhujem zmeniť plánovaný čas pri ${navrhy.length} ${navrhy.length === 1 ? 'službe' : 'službách'} – najdôležitejšie: ${navrhy[0].title}. `;
+  else if (sDatami) summary += 'Plánované časy služieb zodpovedajú skutočnosti. ';
+  if (pozor.length) summary += `Na pozornosť: ${pozor.slice(0, 2).map((f) => f.title).join('; ')}.`;
+
+  const id = Number(db.prepare(`INSERT INTO agent_reports (created_at, day, period_from, period_to, trigger, summary, findings) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(now, today, from, to, trigger, summary.trim(), JSON.stringify(findings)).lastInsertRowid);
+  db.prepare('DELETE FROM agent_reports WHERE id NOT IN (SELECT id FROM agent_reports ORDER BY id DESC LIMIT 120)').run();
+  log.info('Agenti vyhodnotili služby', { report: id, trigger, proposals: navrhy.length });
+  return getReport(db, id);
+}
+
+function fmt(day) { const [y, m, d] = day.split('-'); return `${Number(d)}. ${Number(m)}. ${y}`; }
+
+function rowToReport(r) {
+  if (!r) return null;
+  let findings = []; try { findings = JSON.parse(r.findings); } catch {}
+  return { id: r.id, createdAt: r.created_at, day: r.day, from: r.period_from, to: r.period_to, trigger: r.trigger, summary: r.summary, findings };
+}
+function getReport(db, id) { return rowToReport(db.prepare('SELECT * FROM agent_reports WHERE id = ?').get(id)); }
+
+function prehlad(db) {
+  const latest = rowToReport(db.prepare('SELECT * FROM agent_reports ORDER BY id DESC LIMIT 1').get());
+  const history = db.prepare('SELECT id, created_at, trigger, period_from, period_to, findings FROM agent_reports ORDER BY id DESC LIMIT 20').all().map((r) => {
+    let f = []; try { f = JSON.parse(r.findings); } catch {}
+    return { id: r.id, createdAt: r.created_at, trigger: r.trigger, from: r.period_from, to: r.period_to,
+      proposals: f.filter((x) => x.level === 'navrh').length, open: f.filter((x) => x.status === 'novy').length };
+  });
+  return { agents: AGENTI, latest, history, schedule: `Automaticky každý deň po ${AUTO_HODINA}:00 (ak bol v ten deň vyvolaný pacient).`, minN: MIN_N };
+}
+
+/** Správca návrh použije (zmení plánovaný čas služby) alebo odmietne. */
+function rozhodni(store, reportId, findingId, action) {
+  const db = store.db;
+  const rep = getReport(db, reportId);
+  if (!rep) return { error: 'Vyhodnotenie neexistuje.', status: 404 };
+  const f = rep.findings.find((x) => x.id === findingId);
+  if (!f || !f.action) return { error: 'Návrh neexistuje.', status: 404 };
+  if (f.status !== 'novy') return { error: 'O tomto návrhu už bolo rozhodnuté.', status: 409 };
+  if (action === 'apply') {
+    store.updateService(f.action.serviceId, { plannedMin: f.action.to }, 'návrh agenta');
+    f.status = 'pouzity';
+  } else if (action === 'dismiss') f.status = 'odmietnuty';
+  else return { error: 'Neznáma akcia.', status: 400 };
+  f.decidedAt = clock.nowIso();
+  db.prepare('UPDATE agent_reports SET findings = ? WHERE id = ?').run(JSON.stringify(rep.findings), rep.id);
+  return { report: getReport(db, rep.id) };
+}
+
+/** Denné automatické spustenie (volá sa z časovača servera). */
+function mozno(store, now = clock.nowIso()) {
+  const d = new Date(now);
+  if (localHour(now) < AUTO_HODINA) return null;
+  const day = clock.dayOf(d);
+  if (store.db.prepare("SELECT 1 FROM agent_reports WHERE day = ? AND trigger = 'auto'").get(day)) return null;
+  if (!store.db.prepare('SELECT 1 FROM tickets WHERE day = ? AND call_count > 0 LIMIT 1').get(day)) return null;
+  return hlavnyAgent(store, { trigger: 'auto', now });
+}
+
+module.exports = { AGENTI, MIN_N, hlavnyAgent, prehlad, rozhodni, mozno, getReport };

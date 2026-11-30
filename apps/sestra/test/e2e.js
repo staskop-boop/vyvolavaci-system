@@ -260,7 +260,9 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await A.fill('#m-card', 'K9'); await A.fill('#m-time', '10:30'); await A.fill('#m-ident', 'Pacient Skúšobný');
     const types = await A.locator('#m-type option').allTextContents();
     assert.equal(types[1], 'Vstupné vyšetrenie varixy'); assert.equal(types[8], 'AVF');
-    assert.deepEqual(types.slice(9), ['Vstup', 'Vstup hemoroidy', 'Kontrola hemoroidy', 'Pooperačná kontrola hemoroidy'], 'nové výkony v ponuke');
+    assert.deepEqual(types.slice(9, 13), ['Vstup', 'Vstup hemoroidy', 'Kontrola hemoroidy', 'Pooperačná kontrola hemoroidy'], 'nové výkony v ponuke');
+    assert.deepEqual(types.slice(13), ['Vstupné vyšetrenie', 'Vstupné vyšetrenie so záujmom o zákrok', 'Vstupné vyšetrenie so záujmom o zákrok v ten istý deň',
+      'Vstupné vyšetrenie pred vyhotovením AVF (dialyzačného prístupu)'], 'základné služby (2026-11-30) v ponuke');
     assert.equal(await A.locator('#m-type option.blue').count(), 4, 'nové výkony sú v ponuke modré');
     await A.selectOption('#m-type', 'Kontrola po CLaCS');
     await shot(A, '8-pridat-typ');
@@ -537,6 +539,20 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     const noPw = await A.evaluate(async () => (await (await fetch('/api/admin/users')).json()).users.filter((u) => u.noPassword).map((u) => u.username));
     assert.deepEqual(noPw, [], 'žiadne konto bez hesla');
     ok('hromadné kontá dajú heslo aj existujúcim kontám lekárov bez hesla');
+
+    // 11d. služby s plánovaným časom a návrhy agentov (2026-11-30, Pali)
+    await A.click('.tab[data-view=agents]');
+    await A.locator('#tbl-services tr', { hasText: 'Vstupné vyšetrenie so záujmom o zákrok v ten istý deň' }).waitFor();
+    assert.equal(await A.locator('#tbl-services tr', { hasText: 'v ten istý deň' }).locator('.sv-min').inputValue(), '45');
+    assert.equal(await A.locator('#tbl-services tr', { hasText: 'VŠZP' }).count(), 0, 'poisťovne sa neopakujú');
+    await A.click('#btn-agents-run');
+    await toastWith(A, /Agenti vyhodnotili/);
+    await A.locator('.agent-summary', { hasText: 'Vyhodnotené obdobie' }).waitFor();
+    await A.fill('#ns-name', 'Skleroterapia'); await A.fill('#ns-min', '20'); await A.click('#f-service button[type=submit]');
+    await toastWith(A, /Služba pridaná/);
+    await A.locator('#tbl-services tr', { hasText: 'Skleroterapia' }).waitFor();
+    await shot(A, 'sluzby-a-navrhy');
+    ok('karta Služby a návrhy: základné služby s časmi, vyhodnotenie agentov, pridanie služby');
 
     // 12. ukončenie dňa s potvrdením
     await A.click('.tab[data-view=admin]');
