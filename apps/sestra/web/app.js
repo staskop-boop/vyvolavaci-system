@@ -1565,7 +1565,7 @@
     const row = (d, cls = '') => `<tr class="${cls}"><td class="doc">${esc(d.doctor)}${d.rooms && d.rooms.length && !cls ? `<div class="hint">${esc(d.rooms.join(', '))}</div>` : ''}</td>
       <td class="num">${d.days}</td><td class="num">${d.patients}</td><td class="num">${d.done}</td><td class="num">${d.absent}${d.open ? ` <span class="hint">(+${d.open} nevyb.)</span>` : ''}</td>
       <td class="num">${mins(d.avgWait)}</td><td class="num">${mins(d.medianWait)}</td>
-      <td class="num">${d.planned}</td><td class="num">${delayHtml(d)}</td><td class="num">${d.planned ? mins(d.maxDelay) : '–'}</td>
+      <td class="num">${d.planned}</td><td class="num" title="Odložení / vyradení pacienti – sú v počte, ale ich časy sa do štatistík nerátajú">${d.statsOff || 0}</td><td class="num">${Math.max(0, d.patients - (d.statsOff || 0) - d.planned)}</td><td class="num">${delayHtml(d)}</td><td class="num">${d.planned ? mins(d.maxDelay) : '–'}</td>
       <td class="num">${pct(d.onTime, d.planned)}</td><td class="num ${d.late15 ? 'bad' : ''}">${d.planned ? d.late15 : '–'}</td>
       ${grp !== 'nurse' ? `<td class="num">${docDelayHtml(d)}</td><td class="num">${d.docPlanned ? mins(d.maxDocDelay) : '–'}</td><td class="num ${d.docLate15 ? 'bad' : ''}">${d.docPlanned ? d.docLate15 : '–'}</td>` : ''}
       <td class="num">${mins(d.avgExam)}</td>${grp === 'room' ? `<td class="num">${mins(d.avgNurse)}</td><td class="num">${mins(d.avgDoctorWait)}</td><td class="num">${mins(d.avgDoctor)}</td>` : ''}
@@ -1610,7 +1610,7 @@
       <section class="card"><div class="stats-scroll"><table class="stats-table"><thead><tr>
         <th>${G.who}</th><th class="num">Dni</th><th class="num">Pacienti</th><th class="num">Ukončení</th><th class="num">Neprítomní</th>
         <th class="num">${G.wait}</th><th class="num">Medián čak.</th>
-        <th class="num">S plán. časom</th><th class="num">Ø mešk. k sestre</th><th class="num">Max. k sestre</th><th class="num">Načas</th><th class="num">K sestre &gt; 15 min</th>
+        <th class="num">S plán. časom</th><th class="num" title="Odložení / vyradení z časových štatistík">Vyradení</th><th class="num">Bez termínu</th><th class="num">Ø mešk. k sestre</th><th class="num">Max. k sestre</th><th class="num">Načas</th><th class="num">K sestre &gt; 15 min</th>
         ${grp !== 'nurse' ? '<th class="num">Ø mešk. k lekárovi</th><th class="num">Max. k lekárovi</th><th class="num">K lekárovi &gt; 15 min</th>' : ''}
         <th class="num">${G.exam}</th>${grp === 'room' ? '<th class="num">Ø u sestry</th><th class="num">Ø čak. na lekára</th><th class="num">Ø u lekára</th>' : ''}<th class="num" title="Pacient ostal neukončený a server ho po 2 hodinách ukončil sám">Zabudnuté ukončenie</th></tr></thead>
         <tbody>${r.doctors.map((d) => row(d)).join('')}${r.doctors.length > 1 ? row({ ...t, doctor: 'Spolu' }, 'total') : ''}</tbody></table></div>
@@ -1618,7 +1618,7 @@
         ${r.nurseOnly ? `<p class="nurse-only"><b>+ ${r.nurseOnly} len u sestry</b> (k lekárovi nešli, lekárom sa nepočítajú)${(r.nurseOnlyReasons || []).length ? ' – prečo: ' + r.nurseOnlyReasons.map((x) => `${esc(x.reason)} <b>${x.count}</b>`).join(' · ') : ''}</p>` : ''}
         <p class="hint">${r.twoStepSince ? `Od ${esc(fmtDay(r.twoStepSince))} má návšteva dva kroky – najprv sestra (čas objednania = vstup k sestre), potom lekár.
           Lekárovi sa počíta čakanie od „K lekárovi“ po jeho vyvolanie a čas u neho. <b>Meškanie k sestre</b> = vstup pacienta k sestre oproti termínu, <b>meškanie k lekárovi</b> = vyvolanie lekárom oproti termínu (ak pacient prišiel neskôr, od príchodu) – to je meškanie, ktoré pacient reálne pocíti. Priemer zahŕňa aj pacientov vzatých skôr (predstih ho znižuje), preto pozri aj maximum a počet nad 15 min.
-          Pacient ukončený len u sestry sa lekárovi nepočíta. ` : ''}Staršie dni: čakanie = od príchodu (lístok/kartička) po prvé vyvolanie. Meškanie = prvé vyvolanie oproti plánovanému času (ak pacient prišiel neskôr, počíta sa od príchodu) – rovnako ako na TV.
+          Pacient ukončený len u sestry sa lekárovi nepočíta. ` : ''}<b>Pacienti = S plán. časom + Vyradení + Bez termínu.</b> Staršie dni: čakanie = od príchodu (lístok/kartička) po prvé vyvolanie. Meškanie = prvé vyvolanie oproti plánovanému času (ak pacient prišiel neskôr, počíta sa od príchodu) – rovnako ako na TV.
           Vyšetrenie = od vyvolania po „Ukončený“. <b>Zabudnuté ukončenie</b> = pacient ostal neukončený a server ho po 2 h ukončil sám (sestre, ak ostal u nej alebo na ukončení; lekárovi, ak ho neposlal na ukončenie) – do časov sa nepočíta. Lekár sa berie z ambulancie, ktorú sestra mala v čase vyvolania nastavenú.
           ${r.doctorDataSince ? `Lekári sa ukladajú od ${esc(fmtDay(r.doctorDataSince))}; staršie vyvolania sú v riadku „Lekár nebol zadaný“.` : 'Pri vyvolaniach zatiaľ nebol zadaný lekár – nastavte ho v Zozname tlačidlom Lekár.'}</p>
       </section></div>`;
