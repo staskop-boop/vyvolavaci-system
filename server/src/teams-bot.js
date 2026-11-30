@@ -81,6 +81,7 @@ function kontext(store) {
   const rep = agenti.prehlad(store.db).latest;
   return {
     dnes: today, obdobie: { od: from, do: today },
+    dnesSpolu: statRiadok({ ...store.doctorStats(today, today, 'room').total, doctor: 'Dnes spolu' }),
     spolu: pick({ ...st.total, doctor: 'Všetky služby spolu' }),
     sluzby: st.doctors.map(pick),
     nastaveneSluzby: store.listServices().filter((s) => s.active).map((s) => ({ nazov: s.name, planMin: s.plannedMin })),
@@ -97,6 +98,58 @@ function kontext(store) {
   };
 }
 
+// ---------- všetky štatistiky (2026-11-30, Pali: „daj možnosť všetkých štatistík“) ----------
+const SKUPINY = { spolu: null, lekar: 'doctor', sestra: 'nurse', ambulancia: 'room', sluzba: 'type', den: 'den' };
+const statRiadok = (x) => ({ nazov: x.doctor, pacientov: x.patients, ukoncenych: x.done, neprisli: x.absent, otvorenych: x.open, dni: x.days,
+  cakanieKSestrePriemerMin: x.avgWait, cakanieMedianMin: x.medianWait, cakanieMaxMin: x.maxWait,
+  sTerminom: x.planned, meskanieKSestrePriemerMin: x.avgDelay, meskanieMaxMin: x.maxDelay, nacas: x.onTime, meskanieNad15: x.late15,
+  meskanieKLekaroviPriemerMin: x.avgDocDiff, meskanieKLekaroviNad15: x.docLate15,
+  celaNavstevaPriemerMin: x.avgExam, celaNavstevaMedianMin: x.medianExam, celaNavstevaP80Min: x.p80Exam, sCelymPriechodom: x.examCount,
+  uSestryMedianMin: x.medianNurse, cakanieNaLekaraMedianMin: x.medianDoctorWait, uLekaraMedianMin: x.medianDoctor,
+  poslaniKLekarovi: x.toDoctor, priamoLekar: x.direct, zabudnuteUkoncenia: x.forgot, vyradeniZoStatistik: x.statsOff,
+  ...(x.plannedMin !== undefined ? { planMin: x.plannedMin, nadPlan: x.overPlan } : {}) });
+const NASTROJ = {
+  name: 'statistiky',
+  description: 'Súhrnné štatistiky ambulancie AdNa za ľubovoľné obdobie (rovnaké ako v Sestre → Štatistiky). Vráti len súhrnné čísla – počty pacientov, '
+    + 'čakanie, meškanie oproti termínu, dĺžky návštev (u sestry, čakanie na lekára, u lekára, celá návšteva), neprišli, vyradení zo štatistík, plán služby. '
+    + 'Členenie: spolu (celé zariadenie), lekar, sestra, ambulancia, sluzba (typ pacienta s plánovaným časom) alebo den (každý deň zvlášť, najviac 31 dní). '
+    + 'Údaje sú od 23. 11. 2026. Použi vždy, keď otázka smeruje na konkrétny deň, týždeň, obdobie, lekára, sestru, ambulanciu alebo službu.',
+  input_schema: { type: 'object', properties: {
+    od: { type: 'string', description: 'Začiatok obdobia YYYY-MM-DD (vrátane).' },
+    do: { type: 'string', description: 'Koniec obdobia YYYY-MM-DD (vrátane). Pre jeden deň rovnaký ako od.' },
+    clenenie: { type: 'string', enum: Object.keys(SKUPINY), description: 'Podľa čoho rozdeliť čísla.' },
+  }, required: ['od', 'do', 'clenenie'] },
+};
+const OD_DATA = '2026-11-23';
+function statistiky(store, inp) {
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  let od = String(inp && inp.od || ''), dO = String(inp && inp.do || '');
+  const cl = String(inp && inp.clenenie || 'spolu');
+  if (!re.test(od) || !re.test(dO) || Number.isNaN(Date.parse(od)) || Number.isNaN(Date.parse(dO))) return { chyba: 'Dátumy musia mať tvar YYYY-MM-DD.' };
+  if (!(cl in SKUPINY)) return { chyba: 'Neznáme členenie.' };
+  const dnes = clock.today();
+  if (dO > dnes) dO = dnes;
+  if (od < OD_DATA) od = OD_DATA;
+  if (od > dO) return { obdobie: { od, do: dO }, poznamka: 'Za toto obdobie nie sú údaje (štatistiky sa počítajú od 23. 11. 2026).' };
+  const dni = Math.round((Date.parse(dO + 'T12:00:00Z') - Date.parse(od + 'T12:00:00Z')) / 86400000) + 1;
+  if (dni > 366) return { chyba: 'Obdobie môže mať najviac rok.' };
+  if (cl === 'den') {
+    if (dni > 31) return { chyba: 'Po dňoch najviac 31 dní naraz.' };
+    const out = [];
+    for (let i = 0; i < dni; i++) {
+      const d = new Date(Date.parse(od + 'T12:00:00Z') + i * 86400000).toISOString().slice(0, 10);
+      const t = store.doctorStats(d, d, 'room').total;
+      if (t.patients) out.push({ den: d, ...statRiadok({ ...t, doctor: d }) });
+    }
+    return { obdobie: { od, do: dO }, clenenie: 'den', dni: out };
+  }
+  const st = store.doctorStats(od, dO, SKUPINY[cl] || 'room');
+  const r = { obdobie: { od, do: dO }, clenenie: cl, spolu: statRiadok({ ...st.total, doctor: 'Spolu' }),
+    ukonceneLenUSestry: st.nurseOnly, dovodyBezLekara: st.nurseOnlyReasons };
+  if (cl !== 'spolu') r.skupiny = st.doctors.map(statRiadok);
+  return r;
+}
+
 const SYSTEM = `Si hlavný agent vyvolávacieho systému ambulancie AdNa (cievna a chirurgická ambulancia). Odpovedáš majiteľovi Palimu v Microsoft Teams.
 Riadiš pomocných agentov: dĺžky služieb, priebeh návštevy, rozvrh a kvalita údajov – ich zistenia máš v údajoch.
 Si odborník na riadenie prevádzky ambulancie (patient flow): teória radov (Littleov zákon – rad = príchody × čas; pri vyťažení nad ~85 % čakanie prudko rastie),
@@ -106,7 +159,8 @@ a meškajúcich pacientov, komunikácia s čakajúcimi. Pri probléme odpovedz v
 kroky hneď teraz → čo zmeniť dlhodobo. V údajoch máš aj živý stav (teraz) a dnešné upozornenia agenta dozoru.
 Pravidlá:
 - Píš po slovensky, tykaj, stručne a vecne (najviac ~8 viet alebo krátky zoznam). Žiadne nadpisy.
-- Odpovedaj len z priložených údajov. Ak údaje na odpoveď nestačia (napr. málo návštev), povedz to a čo treba, aby stačili.
+- Na čísla za konkrétny deň (dnes, včera, dátum), týždeň, mesiac, obdobie alebo podľa lekára, sestry, ambulancie či služby vždy použi nástroj statistiky – máš prístup ku všetkým štatistikám od 23. 11. 2026. Dnešný dátum je v údajoch (dnes).
+- Odpovedaj len z priložených údajov a z výsledkov nástroja. Ak údaje na odpoveď nestačia (napr. málo návštev), povedz to a čo treba, aby stačili.
 - Plánovaný čas služby = celý priechod pacienta: od vstupu k sestre cez lekára späť k sestre po ukončenie. Porovnávaj ho s mediánom celej návštevy.
 - Nič v systéme nemeníš. Ak navrhuješ zmenu, napíš, že ju Pali potvrdí v Sestre na karte Služby a návrhy.
 - Na otázky o sebe a o agentoch (ktorí sú, čo robia, kedy vyhodnocujú) odpovedaj z polí agenti a harmonogram – vymenuj hlavného agenta a pomocných agentov s jednou vetou o každom.
@@ -123,6 +177,7 @@ async function spytajSaClaude(store, q, { createImpl } = {}) {
     output_config: { effort: 'low' },
     betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
     system: SYSTEM,
+    tools: [NASTROJ],
     messages: [{ role: 'user', content: `Údaje zo systému (JSON):\n${data}\n\nOtázka: ${q}` }],
   };
   try {
@@ -132,7 +187,15 @@ async function spytajSaClaude(store, q, { createImpl } = {}) {
       const client = new (Anthropic.default || Anthropic)({ apiKey: key, timeout: 60_000, maxRetries: 1 });
       create = (p) => client.beta.messages.create(p);
     }
-    const r = await create(params);
+    let r = await create(params);
+    for (let kolo = 0; r.stop_reason === 'tool_use' && kolo < 5; kolo++) {
+      const vysledky = (r.content || []).filter((b) => b.type === 'tool_use').map((b) => {
+        let out; try { out = b.name === 'statistiky' ? statistiky(store, b.input) : { chyba: 'Neznámy nástroj.' }; } catch (e) { out = { chyba: e.message }; }
+        return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out) };
+      });
+      params.messages.push({ role: 'assistant', content: r.content }, { role: 'user', content: vysledky });
+      r = await create(params);
+    }
     if (r.stop_reason === 'refusal') return { ok: false, text: '⚠ Na túto otázku agent neodpovie. Skúste ju položiť inak.' };
     const text = (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     return text ? { ok: true, text } : { ok: false, text: '⚠ Agent nevrátil odpoveď. Skúste to znova.' };
@@ -175,4 +238,4 @@ async function spracuj(store, rawBody, authHeader, body, opts = {}) {
   return { status: 200, json: { type: 'message', text: canPost ? 'Premýšľam… odpoveď pošlem do kanála o chvíľu.' : '⚠ Odpoveď trvá dlhšie a adresa Workflows pre kanál nie je nastavená – skúste otázku zjednodušiť.' } };
 }
 
-module.exports = { stav, nastav, spracuj, overPodpis, otazka, kontext, MODEL };
+module.exports = { stav, nastav, spracuj, overPodpis, otazka, kontext, statistiky, MODEL };
