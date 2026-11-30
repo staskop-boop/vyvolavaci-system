@@ -86,6 +86,7 @@ function kontext(store) {
     posledneVyhodnotenie: rep ? { kedy: rep.createdAt, zhrnutie: rep.summary,
       zistenia: rep.findings.map((f) => ({ agent: f.agent, uroven: f.level, nazov: f.title, text: f.text, stav: f.status || undefined })) } : null,
     agenti: agenti.AGENTI,
+    dniSMeskanimAPricinou: agenti.pricinyDni(store.db, from, today).map((p) => ({ den: p.day, pricina: p.label, poznamka: p.note || undefined })),
     harmonogram: agenti.prehlad(store.db).schedule + ' Otázky v Teams (@Agenti) kedykoľvek.',
   };
 }
@@ -98,6 +99,7 @@ Pravidlá:
 - Plánovaný čas služby = celý priechod pacienta: od vstupu k sestre cez lekára späť k sestre po ukončenie. Porovnávaj ho s mediánom celej návštevy.
 - Nič v systéme nemeníš. Ak navrhuješ zmenu, napíš, že ju Pali potvrdí v Sestre na karte Služby a návrhy.
 - Na otázky o sebe a o agentoch (ktorí sú, čo robia, kedy vyhodnocujú) odpovedaj z polí agenti a harmonogram – vymenuj hlavného agenta a pomocných agentov s jednou vetou o každom.
+- Pri dňoch s výrazným meškaním rozlišuj, či pacienti prišli neskoro (vonkajšia príčina, napr. vlaky) alebo čakali po príchode (ambulancia) – vychádzaj zo zistení agenta dní a zo zapísaných príčin. Príčinu zapisuje Pali v Sestre (Služby a návrhy).
 - Nemáš údaje o konkrétnych pacientoch a nepýtaj sa na ne.`;
 
 async function spytajSaClaude(store, q, { createImpl } = {}) {

@@ -89,6 +89,14 @@ CREATE TABLE IF NOT EXISTS agent_reports (
   summary    TEXT NOT NULL,
   findings   TEXT NOT NULL
 );
+-- 2026-11-30 (Pali): príčina dňa s výrazným meškaním (napr. meškali vlaky) – takýto deň neskresľuje vyhodnotenie rozvrhu
+CREATE TABLE IF NOT EXISTS day_causes (
+  day        TEXT PRIMARY KEY,
+  cause      TEXT NOT NULL,
+  note       TEXT,
+  created_at TEXT NOT NULL,
+  user_id    INTEGER
+);
 `;
 
 function open(file = config.dbFile) {

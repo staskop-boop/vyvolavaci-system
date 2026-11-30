@@ -594,6 +594,10 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await toastWith(A, /Teams Workflows/);
     await A.fill('#bot-key', 'zly-kluc'); await A.click('#f-teams-bot button[type=submit]');
     await toastWith(A, /sk-ant-/);
+    // príčina dňa s meškaním (napr. vlaky)
+    await A.locator('#dc-new .dc-note').fill('meškali vlaky'); await A.click('#btn-day-cause');
+    await toastWith(A, /Príčina meškania .* zapísaná/);
+    await A.locator('#tbl-days tr', { hasText: 'meškali vlaky' }).waitFor();
     await shot(A, 'sluzby-a-navrhy');
     ok('karta Služby a návrhy: základné služby s časmi, vyhodnotenie agentov, pridanie služby');
 

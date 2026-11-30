@@ -253,6 +253,12 @@ function createServer(opts = {}) {
     if (r.error) throw new AppError(400, 'BAD_REQUEST', r.error);
     res.json(teamsBot.stav(database));
   });
+  // 2026-11-30 (Pali): príčina dňa s výrazným meškaním (napr. meškali vlaky)
+  app.put('/api/admin/agents/days/:day', requireAdmin, (req, res) => {
+    const r = agenti.nastavPricinu(database, req.params.day, req.body || {}, req.user.id);
+    if (r.error) throw new AppError(400, 'BAD_REQUEST', r.error);
+    res.json({ pricinyDni: agenti.prehlad(database).pricinyDni });
+  });
   app.post('/api/admin/agents/reports/:id/findings/:fid', requireAdmin, (req, res) => {
     const r = agenti.rozhodni(store, id(req), Number(req.params.fid), req.body?.action);
     if (r.error) throw new AppError(r.status, r.status === 404 ? 'NOT_FOUND' : r.status === 409 ? 'CONFLICT' : 'BAD_REQUEST', r.error);

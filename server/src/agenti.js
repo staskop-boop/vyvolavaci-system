@@ -35,8 +35,33 @@ const AGENTI = [
   { id: 'dlzky', name: 'Agent dĺžok služieb', role: 'Porovná plánovaný čas každej služby so skutočným celým priechodom pacienta (od vstupu k sestre po ukončenie) a navrhne nový čas.' },
   { id: 'priebeh', name: 'Agent priebehu návštevy', role: 'Rozloží návštevu na čas u sestry, čakanie na lekára a čas u lekára – hľadá, kde sa stráca čas.' },
   { id: 'rozvrh', name: 'Agent rozvrhu', role: 'Sleduje meškanie vstupu k sestre oproti termínu podľa hodín dňa – kde treba v rozvrhu rezervu.' },
+  { id: 'dni', name: 'Agent dní s meškaním', role: 'Nájde dni s výrazne väčším meškaním ako zvyčajne a zistí, či pacienti prišli neskoro (vonkajšia príčina, napr. vlaky) alebo meškala ambulancia. Správca zapíše príčinu.' },
   { id: 'udaje', name: 'Agent kvality údajov', role: 'Stráži, či sú údaje spoľahlivé: zadaný typ pacienta (služba), zabudnuté ukončenia, dostatok návštev.' },
 ];
+
+// ---------- príčiny dní s meškaním ----------
+const PRICINY = {
+  vonkajsia: 'Vonkajšia príčina – pacienti meškali (vlaky, doprava, počasie)',
+  nasa: 'Na strane ambulancie',
+  ine: 'Iná príčina',
+};
+function pricinyDni(db, from = '0000-00-00', to = '9999-99-99') {
+  return db.prepare('SELECT day, cause, note, created_at FROM day_causes WHERE day BETWEEN ? AND ? ORDER BY day DESC').all(from, to)
+    .map((r) => ({ day: r.day, cause: r.cause, label: PRICINY[r.cause] || r.cause, note: r.note || '', at: r.created_at }));
+}
+/** Správca zapíše (alebo zmaže – cause '') príčinu meškania v daný deň. */
+function nastavPricinu(db, day, b, userId) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day)) || Number.isNaN(Date.parse(day + 'T12:00:00Z'))) return { error: 'Neplatný dátum.' };
+  if (day > clock.today()) return { error: 'Príčinu možno zapísať len za dnešok alebo minulé dni.' };
+  const cause = String((b && b.cause) || '');
+  if (!cause) { db.prepare('DELETE FROM day_causes WHERE day = ?').run(day); return { error: null }; }
+  if (!PRICINY[cause]) return { error: 'Vyberte príčinu.' };
+  const note = String((b && b.note) || '').trim().slice(0, 200);
+  db.prepare(`INSERT INTO day_causes (day, cause, note, created_at, user_id) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(day) DO UPDATE SET cause = excluded.cause, note = excluded.note, created_at = excluded.created_at, user_id = excluded.user_id`)
+    .run(day, cause, note || null, clock.nowIso(), userId ?? null);
+  return { error: null };
+}
 
 // ---------- pomocní agenti ----------
 
@@ -102,7 +127,8 @@ function agentPriebeh({ typy, spolu }) {
 function agentRozvrh({ db, from, to }) {
   const rows = db.prepare(`SELECT t.id, t.planned_at, t.created_at, MIN(e.at) AS vstup FROM tickets t
     JOIN ticket_events e ON e.ticket_id = t.id AND e.type IN ('call','recall') AND (e.stage IS NULL OR e.stage IN ('nurse','doctor'))
-    WHERE t.day BETWEEN ? AND ? AND t.planned_at IS NOT NULL AND t.stats_off IS NULL GROUP BY t.id`).all(from, to);
+    WHERE t.day BETWEEN ? AND ? AND t.planned_at IS NOT NULL AND t.stats_off IS NULL
+      AND t.day NOT IN (SELECT day FROM day_causes WHERE cause = 'vonkajsia') GROUP BY t.id`).all(from, to);
   const byH = new Map();
   for (const r of rows) {
     const d = (Date.parse(r.vstup) - Math.max(Date.parse(r.planned_at), Date.parse(r.created_at) || 0)) / 60000;
@@ -129,6 +155,59 @@ function agentRozvrh({ db, from, to }) {
     }
   }
   if (!zle.length && hodiny.length) out.push({ agent: 'rozvrh', level: 'ok', title: 'Rozvrh drží', text: `V žiadnej hodine (s aspoň 5 pacientmi) priemerné meškanie k sestre neprekročilo 15 min.` });
+  return out;
+}
+
+/**
+ * Dni s výrazným meškaním (Pali, 30. 11. 2026: „dnes meškali pacientom vlaky“).
+ * Meškanie oproti termínu = vstup k sestre − termín. Rozloží sa na časť, o ktorú pacient prišiel neskôr ako termín
+ * (vonkajšia príčina), a časť, ktorú pacient čakal po príchode (ambulancia). Deň je výrazný, keď priemer je aspoň 15 min
+ * a o 10 min viac ako bežný deň (medián ostatných dní).
+ */
+function agentDni({ db, from, to }) {
+  const rows = db.prepare(`SELECT t.day, t.planned_at, t.created_at, MIN(e.at) AS vstup FROM tickets t
+    JOIN ticket_events e ON e.ticket_id = t.id AND e.type IN ('call','recall') AND (e.stage IS NULL OR e.stage IN ('nurse','doctor'))
+    WHERE t.day BETWEEN ? AND ? AND t.planned_at IS NOT NULL AND t.stats_off IS NULL GROUP BY t.id`).all(from, to);
+  const byDay = new Map();
+  for (const r of rows) {
+    const pl = Date.parse(r.planned_at), arr = Date.parse(r.created_at), v = Date.parse(r.vstup);
+    const total = (v - pl) / 60000;
+    if (!(total > -8 * 60 && total < 8 * 60)) continue;
+    const prisielNeskoro = Math.max(0, (arr - pl) / 60000);
+    const cakal = Math.max(0, (v - Math.max(pl, arr)) / 60000);
+    if (!byDay.has(r.day)) byDay.set(r.day, []);
+    byDay.get(r.day).push({ total: Math.max(0, total), prisielNeskoro, cakal });
+  }
+  const dni = [...byDay.entries()].filter(([, a]) => a.length >= 5).map(([day, a]) => {
+    const n = a.length, sum = (k) => a.reduce((p, c) => p + c[k], 0);
+    return { day, n, avg: Math.round(sum('total') / n), avgPrichod: Math.round(sum('prisielNeskoro') / n), avgCakal: Math.round(sum('cakal') / n),
+      neskoro: a.filter((x) => x.prisielNeskoro > 10).length };
+  });
+  if (!dni.length) return [];
+  const priciny = new Map(pricinyDni(db, from, to).map((p) => [p.day, p]));
+  const median = (xs) => { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const out = [];
+  for (const d of dni) {
+    const ostatne = dni.filter((x) => x.day !== d.day && !priciny.has(x.day));
+    const bezne = Math.round(median(ostatne.map((x) => x.avg)));
+    if (!(d.avg >= 15 && d.avg >= bezne + 10)) continue;
+    const podielPrichod = d.avg ? d.avgPrichod / Math.max(1, d.avgPrichod + d.avgCakal) : 0;
+    const vonku = podielPrichod >= 0.5 || d.neskoro / d.n >= 0.3;
+    const fakty = `Z ${d.n} pacientov s termínom išli k sestre v priemere o ${d.avg} min po termíne (bežný deň ${bezne} min). `
+      + `Z toho prišli neskôr ako termín v priemere o ${d.avgPrichod} min (${d.neskoro} pacientov viac ako 10 min) a po príchode čakali ${d.avgCakal} min.`;
+    const p = priciny.get(d.day);
+    if (p) {
+      out.push({ agent: 'dni', level: 'info', day: d.day, title: `${fmt(d.day)}: meškanie ${d.avg} min – príčina zapísaná`,
+        text: `${fakty} Zapísaná príčina: ${p.label}${p.note ? ` (${p.note})` : ''}.${p.cause === 'vonkajsia' ? ' Deň sa nepočíta do vyhodnotenia rozvrhu.' : ''}` });
+      continue;
+    }
+    out.push({ agent: 'dni', level: 'pozor', day: d.day, score: (d.avg - bezne) * d.n,
+      title: `${fmt(d.day)}: výrazné meškanie ${d.avg} min – ${vonku ? 'pravdepodobne vonkajšia príčina' : 'pravdepodobne na strane ambulancie'}`,
+      text: `${fakty} `
+        + (vonku ? 'Väčšinu meškania tvorí neskorý príchod pacientov – vonkajšia príčina (napr. vlaky, doprava). Ak to tak bolo, zapíšte príčinu – deň potom neskreslí vyhodnotenie rozvrhu.'
+          : 'Pacienti prišli väčšinou načas a čakali až po príchode – príčina je skôr v ambulancii (dlhšie návštevy, chýbajúci personál, nečakaný zákrok). Zapíšte, čo sa stalo.'),
+      action: { type: 'pricina', day: d.day, guess: vonku ? 'vonkajsia' : 'nasa' } });
+  }
   return out;
 }
 
@@ -167,12 +246,12 @@ function hlavnyAgent(store, { trigger = 'manual', now = clock.nowIso() } = {}) {
   const ctx = { db, from, to, typy: st.doctors, spolu: st.total, sluzby: store.listServices(),
     auto: db.prepare("SELECT COUNT(*) AS n FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id WHERE t.day BETWEEN ? AND ? AND e.type = 'auto_done'").get(from, to).n };
   const findings = [];
-  for (const [id, fn] of [['dlzky', agentDlzky], ['priebeh', agentPriebeh], ['rozvrh', agentRozvrh], ['udaje', agentUdaje]]) {
+  for (const [id, fn] of [['dlzky', agentDlzky], ['priebeh', agentPriebeh], ['rozvrh', agentRozvrh], ['dni', agentDni], ['udaje', agentUdaje]]) {
     try { findings.push(...fn(ctx)); }
     catch (e) { log.warn('Agent zlyhal', { agent: id, error: e.message }); findings.push({ agent: id, level: 'info', title: 'Agent sa nedokončil', text: `⚠ Chyba pri vyhodnotení: ${e.message}` }); }
   }
   findings.sort((a, b) => PORADIE[a.level] - PORADIE[b.level] || (b.score || 0) - (a.score || 0));
-  findings.forEach((f, i) => { f.id = i + 1; f.status = f.action ? 'novy' : null; delete f.score; });
+  findings.forEach((f, i) => { f.id = i + 1; f.status = f.action && f.action.type === 'plannedMin' ? 'novy' : null; delete f.score; });
 
   const navrhy = findings.filter((f) => f.level === 'navrh');
   const pozor = findings.filter((f) => f.level === 'pozor');
@@ -208,7 +287,8 @@ function prehlad(db) {
     return { id: r.id, createdAt: r.created_at, trigger: r.trigger, from: r.period_from, to: r.period_to,
       proposals: f.filter((x) => x.level === 'navrh').length, open: f.filter((x) => x.status === 'novy').length };
   });
-  return { agents: AGENTI, latest, history, schedule: `Automaticky raz týždenne – v ${DNI[AUTO_DEN]} po ${AUTO_HODINA}:00 (ak bol v týždni vyvolaný pacient).`, minN: MIN_N };
+  const od = addDays(clock.today(), -(OKNO_DNI - 1));
+  return { agents: AGENTI, latest, history, priciny: PRICINY, pricinyDni: pricinyDni(db, od < STATS_OD ? STATS_OD : od, clock.today()), schedule: `Automaticky raz týždenne – v ${DNI[AUTO_DEN]} po ${AUTO_HODINA}:00 (ak bol v týždni vyvolaný pacient).`, minN: MIN_N };
 }
 
 /** Správca návrh použije (zmení plánovaný čas služby) alebo odmietne. */
@@ -335,4 +415,4 @@ function moznoATeams(store, now, opts) {
   return rep;
 }
 
-module.exports = { AGENTI, MIN_N, AUTO_DEN, pondelok, hlavnyAgent, prehlad, rozhodni, mozno, moznoATeams, getReport, teamsStav, nastavTeams, posliDoTeams, posliTextDoTeams, teamsKarta };
+module.exports = { AGENTI, MIN_N, AUTO_DEN, pondelok, PRICINY, pricinyDni, nastavPricinu, hlavnyAgent, prehlad, rozhodni, mozno, moznoATeams, getReport, teamsStav, nastavTeams, posliDoTeams, posliTextDoTeams, teamsKarta };

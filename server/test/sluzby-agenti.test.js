@@ -117,6 +117,42 @@ test('agenti: hlavný agent navrhne predĺženie služby, správca návrh použi
   assert.ok(r2.findings.some((x) => x.level === 'ok' && x.service === svc));
 });
 
+test('agenti: deň s výrazným meškaním – rozlíši neskorý príchod pacientov od čakania u nás, správca zapíše príčinu', async () => {
+  const den = (n) => new Date(Date.parse(clock.today() + 'T12:00:00Z') - n * 86400000).toISOString().slice(0, 10);
+  const vlaky = den(3), u_nas = den(4);
+  for (let i = 0; i < 6; i++) {
+    // termín o 40 min skôr ako vstup k sestre, pacient prišiel 20 min po termíne (vlak)
+    visit(vlaky, 'Vstupné vyšetrenie', iso(clock.localToIso(vlaky, '09:00'), i * 20), { planned: -40 });
+    // pacient prišiel pred termínom, k sestre išiel 35 min po termíne
+    visit(u_nas, 'Vstupné vyšetrenie', iso(clock.localToIso(u_nas, '09:00'), i * 20), { nurse: 35, toDoc: 45, doc: 50, fin: 60, done: 65 });
+  }
+  const rep = (await admin.post('/api/admin/agents/run')).data.report;
+  const fV = rep.findings.find((f) => f.agent === 'dni' && f.day === vlaky);
+  const fN = rep.findings.find((f) => f.agent === 'dni' && f.day === u_nas);
+  assert.ok(fV && fN, 'oba dni sú označené');
+  assert.equal(fV.action.guess, 'vonkajsia'); assert.match(fV.title, /vonkajšia príčina/);
+  assert.equal(fN.action.guess, 'nasa'); assert.match(fN.title, /na strane ambulancie/);
+  assert.equal(fV.status, null, 'príčina sa nerieši ako návrh na zmenu času');
+
+  assert.equal((await admin.put('/api/admin/agents/days/2099-01-01', { cause: 'vonkajsia' })).status, 400, 'budúci deň nie');
+  assert.equal((await admin.put(`/api/admin/agents/days/${vlaky}`, { cause: 'mimozemstania' })).status, 400);
+  const ok = await admin.put(`/api/admin/agents/days/${vlaky}`, { cause: 'vonkajsia', note: 'meškali vlaky' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.pricinyDni[0].day, vlaky);
+  const rep2 = (await admin.post('/api/admin/agents/run')).data.report;
+  const fV2 = rep2.findings.find((f) => f.agent === 'dni' && f.day === vlaky);
+  assert.equal(fV2.level, 'info'); assert.match(fV2.text, /meškali vlaky/); assert.ok(!fV2.action);
+  const p = (await admin.get('/api/admin/agents')).data;
+  assert.equal(p.pricinyDni.find((x) => x.day === vlaky).cause, 'vonkajsia');
+  assert.ok(p.agents.some((x) => x.id === 'dni'));
+  const k = require('../src/teams-bot').kontext(s.store);
+  assert.ok(k.dniSMeskanimAPricinou.some((x) => x.den === vlaky && /vlaky/.test(x.poznamka)), 'agent v Teams o príčine vie');
+  assert.equal((await admin.put(`/api/admin/agents/days/${u_nas}`, { cause: 'nasa' })).status, 200);
+  assert.equal((await admin.put(`/api/admin/agents/days/${u_nas}`, { cause: '' })).status, 200);
+  assert.ok(!(await admin.get('/api/admin/agents')).data.pricinyDni.some((x) => x.day === u_nas), 'zmazanie príčiny');
+  assert.equal((await h.client(s.base).put(`/api/admin/agents/days/${vlaky}`, { cause: 'ine' })).status, 401);
+});
+
 test('agenti: automatické vyhodnotenie raz týždenne – v piatok po 18:00', () => {
   const pon = agenti.pondelok(clock.today());
   const den = (n) => new Date(Date.parse(pon + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
