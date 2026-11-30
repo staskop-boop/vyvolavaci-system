@@ -117,13 +117,16 @@ test('agenti: hlavný agent navrhne predĺženie služby, správca návrh použi
   assert.ok(r2.findings.some((x) => x.level === 'ok' && x.service === svc));
 });
 
-test('agenti: denné automatické vyhodnotenie len po 18:00 a raz za deň', () => {
-  const day = clock.today();
-  const ráno = clock.localToIso(day, '09:00'), večer = clock.localToIso(day, '19:00');
-  assert.equal(agenti.mozno(s.store, ráno), null);
-  const r = agenti.mozno(s.store, večer);
+test('agenti: automatické vyhodnotenie raz týždenne – v piatok po 18:00', () => {
+  const pon = agenti.pondelok(clock.today());
+  const den = (n) => new Date(Date.parse(pon + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+  const piatok = den(4);
+  assert.equal(agenti.mozno(s.store, clock.localToIso(den(2), '19:00')), null, 'v stredu nie');
+  assert.equal(agenti.mozno(s.store, clock.localToIso(piatok, '09:00')), null, 'v piatok ráno nie');
+  const r = agenti.mozno(s.store, clock.localToIso(piatok, '19:00'));
   assert.ok(r && r.trigger === 'auto');
-  assert.equal(agenti.mozno(s.store, clock.localToIso(day, '20:00')), null);
+  assert.equal(agenti.mozno(s.store, clock.localToIso(piatok, '20:00')), null, 'raz za týždeň');
+  assert.equal(agenti.mozno(s.store, clock.localToIso(den(6), '10:00')), null, 'ani v nedeľu znova');
 });
 
 test('agenti: len správca', async () => {

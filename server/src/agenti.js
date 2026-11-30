@@ -15,7 +15,8 @@ const STATS_OD = '2026-11-23';   // ostrý štart štatistík (Pali)
 const OKNO_DNI = 60;              // vyhodnocuje sa posledných 60 dní
 const MIN_N = 8;                  // najmenej toľko ukončených návštev, aby agent navrhol zmenu dĺžky služby
 const MIN_ZMENA = 5;              // návrh len vtedy, keď sa líši aspoň o 5 minút
-const AUTO_HODINA = 18;           // denné automatické vyhodnotenie po 18:00 (ak bol v ten deň niekto vyvolaný)
+const AUTO_HODINA = 18;           // týždenné automatické vyhodnotenie v piatok po 18:00 (Pali, 30. 11. 2026: „raz týždenne úplne stačí“)
+const AUTO_DEN = 5;               // 5 = piatok; ak server v piatok nebežal, dobehne sa v sobotu alebo v nedeľu
 const UNKNOWN = 'Výkon nezadaný';
 
 const hourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Bratislava', hour: '2-digit', hourCycle: 'h23' });
@@ -24,6 +25,9 @@ const r5 = (m) => Math.max(5, Math.round(m / 5) * 5);
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const minTxt = (m) => `${m} min`;
 const addDays = (day, n) => new Date(Date.parse(day + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const weekday = (day) => new Date(day + 'T12:00:00Z').getUTCDay();          // 0 = nedeľa … 5 = piatok
+const pondelok = (day) => addDays(day, -((weekday(day) + 6) % 7));
+const DNI = ['nedeľu', 'pondelok', 'utorok', 'stredu', 'štvrtok', 'piatok', 'sobotu'];
 
 /** Popis agentov pre správcu (karta Služby a návrhy). */
 const AGENTI = [
@@ -204,7 +208,7 @@ function prehlad(db) {
     return { id: r.id, createdAt: r.created_at, trigger: r.trigger, from: r.period_from, to: r.period_to,
       proposals: f.filter((x) => x.level === 'navrh').length, open: f.filter((x) => x.status === 'novy').length };
   });
-  return { agents: AGENTI, latest, history, schedule: `Automaticky každý deň po ${AUTO_HODINA}:00 (ak bol v ten deň vyvolaný pacient).`, minN: MIN_N };
+  return { agents: AGENTI, latest, history, schedule: `Automaticky raz týždenne – v ${DNI[AUTO_DEN]} po ${AUTO_HODINA}:00 (ak bol v týždni vyvolaný pacient).`, minN: MIN_N };
 }
 
 /** Správca návrh použije (zmení plánovaný čas služby) alebo odmietne. */
@@ -225,13 +229,15 @@ function rozhodni(store, reportId, findingId, action) {
   return { report: getReport(db, rep.id) };
 }
 
-/** Denné automatické spustenie (volá sa z časovača servera). */
+/** Týždenné automatické spustenie (volá sa z časovača servera): v piatok po 18:00, raz za týždeň (pondelok – nedeľa). */
 function mozno(store, now = clock.nowIso()) {
-  const d = new Date(now);
-  if (localHour(now) < AUTO_HODINA) return null;
-  const day = clock.dayOf(d);
-  if (store.db.prepare("SELECT 1 FROM agent_reports WHERE day = ? AND trigger = 'auto'").get(day)) return null;
-  if (!store.db.prepare('SELECT 1 FROM tickets WHERE day = ? AND call_count > 0 LIMIT 1').get(day)) return null;
+  const day = clock.dayOf(new Date(now));
+  const wd = weekday(day);
+  const poTermine = wd === 0 || wd > AUTO_DEN || (wd === AUTO_DEN && localHour(now) >= AUTO_HODINA);
+  if (!poTermine) return null;
+  const od = pondelok(day);
+  if (store.db.prepare("SELECT 1 FROM agent_reports WHERE day BETWEEN ? AND ? AND trigger = 'auto'").get(od, day)) return null;
+  if (!store.db.prepare('SELECT 1 FROM tickets WHERE day BETWEEN ? AND ? AND call_count > 0 LIMIT 1').get(od, day)) return null;
   return hlavnyAgent(store, { trigger: 'auto', now });
 }
 
@@ -322,11 +328,11 @@ async function posliTextDoTeams(db, nadpis, text, { fetchImpl = globalThis.fetch
   } catch (e) { log.warn('Odpoveď agenta do Teams zlyhala', { error: e.message }); return { ok: false }; }
 }
 
-/** Denné automatické spustenie + odoslanie do Teams (ak je nastavené). */
+/** Týždenné automatické spustenie + odoslanie do Teams (ak je nastavené). */
 function moznoATeams(store, now, opts) {
   const rep = mozno(store, now);
   if (rep && teamsConfig(store.db).url) posliDoTeams(store.db, rep, opts).catch(() => {});
   return rep;
 }
 
-module.exports = { AGENTI, MIN_N, hlavnyAgent, prehlad, rozhodni, mozno, moznoATeams, getReport, teamsStav, nastavTeams, posliDoTeams, posliTextDoTeams, teamsKarta };
+module.exports = { AGENTI, MIN_N, AUTO_DEN, pondelok, hlavnyAgent, prehlad, rozhodni, mozno, moznoATeams, getReport, teamsStav, nastavTeams, posliDoTeams, posliTextDoTeams, teamsKarta };

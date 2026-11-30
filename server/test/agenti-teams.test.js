@@ -7,6 +7,7 @@ h.freshDataDir();
 const clock = require('../src/clock');
 const agenti = require('../src/agenti');
 
+const piatok = () => new Date(Date.parse(agenti.pondelok(clock.today()) + 'T12:00:00Z') + 4 * 86400000).toISOString().slice(0, 10);
 const sent = [];
 let fail = false;
 const teamsFetch = async (url, o) => { sent.push({ url, body: JSON.parse(o.body) }); return { ok: !fail, status: fail ? 400 : 202 }; };
@@ -45,13 +46,13 @@ test('Teams: skúšobná správa – adaptívna karta so zhrnutím, bez identifi
   fail = false;
 });
 
-test('Teams: denné vyhodnotenie po 18:00 sa pošle samo', async () => {
+test('Teams: týždenné vyhodnotenie v piatok po 18:00 sa pošle samo', async () => {
   const kiosk = h.client(s.base);
   const t = (await kiosk.post('/api/kiosk/tickets', { requestId: require('node:crypto').randomUUID() })).data.ticket;
   const room = (await admin.get('/api/staff/state')).data.rooms[0].id;
   await admin.post(`/api/staff/tickets/${t.id}/call`, { roomId: room });
   const n = sent.length;
-  const rep = agenti.moznoATeams(s.store, clock.localToIso(clock.today(), '19:00'), { fetchImpl: teamsFetch });
+  const rep = agenti.moznoATeams(s.store, clock.localToIso(piatok(), '19:00'), { fetchImpl: teamsFetch });
   assert.ok(rep);
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(sent.length, n + 1);

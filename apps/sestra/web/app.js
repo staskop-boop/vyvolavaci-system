@@ -1686,7 +1686,7 @@
           <button class="btn btn-primary" type="submit">Pridať službu</button></form>
       </section>
       <section class="card stack" id="sec-teams"><h2>Microsoft Teams</h2>
-        <p class="hint">Hlavný agent po dennom vyhodnotení pošle zhrnutie a návrhy do kanála alebo chatu v Teams. Odchádzajú len súhrnné čísla
+        <p class="hint">Hlavný agent po týždennom vyhodnotení (piatok po 18:00) pošle zhrnutie a návrhy do kanála alebo chatu v Teams. Odchádzajú len súhrnné čísla
           (časy služieb, meškanie, návrhy) – nič o konkrétnych pacientoch. Adresu vytvoríte v Teams: v kanáli alebo chate ⋯ → <b>Workflows</b> →
           „Odoslať upozornenia do kanála/chatu, keď sa prijme požiadavka webhooku“ → skopírujte adresu a vložte ju sem.</p>
         ${teams.configured ? `<p><b>✓ Zapnuté</b> <span class="hint">(${esc(teams.host)})</span>${teams.lastAt ? ` · naposledy odoslané ${esc(fmtDateTime(teams.lastAt))}${teams.lastOk ? ' – v poriadku' : ''}` : ''}</p>` : '<p class="hint">Zatiaľ vypnuté – nič sa do Teams neposiela.</p>'}
