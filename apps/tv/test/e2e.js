@@ -28,7 +28,7 @@ async function step(name, fn) {
 
 async function startServer() {
   proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'server/src/index.js')], {
-    env: { ...process.env, ADNA_PORT: String(PORT), ADNA_DATA_DIR: dataDir, ADNA_QUIET: '1' }, stdio: 'ignore',
+    env: { ...process.env, ADNA_PORT: String(PORT), ADNA_DATA_DIR: dataDir, ADNA_QUIET: '1', ADNA_BEZ_KONTROLY_PERSONALU: '1' }, stdio: 'ignore',
   });
   for (let i = 0; i < 100; i++) {
     try { if ((await fetch(BASE + '/api/health')).ok) return; } catch {}

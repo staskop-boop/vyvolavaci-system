@@ -13,7 +13,7 @@ function freshDataDir() {
 
 async function start(opts = {}) {
   const { createServer } = require('../src/app');
-  const s = createServer({ silentSetup: true, news: false, ...opts });
+  const s = createServer({ silentSetup: true, news: false, requireStaff: false, ...opts });
   await new Promise((r) => s.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${s.server.address().port}`;
   return { ...s, base };

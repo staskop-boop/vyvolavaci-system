@@ -83,6 +83,23 @@ async function step(name, fn) {
     await shot('1-uvod');
   });
 
+  // 2026-12-01 (Pali): kým nie je pri žiadnej ambulancii zadaný personál, prvé číslo sa nevydá
+  await step('bez zadaného personálu: „Príjem pacientov ešte nezačal“, číslo sa nevydá', async () => {
+    const before = (await tickets()).length;
+    if (before === 0) {
+      await tapRegister();
+      await page.locator('#screen-error').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#error-text').innerText(), /Príjem pacientov ešte nezačal/);
+      assert.match(await page.locator('#error-detail').innerText(), /Sestra ešte nezačala prijímať pacientov/);
+      await shot('7-bez-personalu');
+      assert.equal((await tickets()).length, 0);
+      await page.goto(BASE + '/tablet/');
+      await page.locator('#screen-start').waitFor({ state: 'visible' });
+    }
+    const room = (await api('GET', '/api/admin/rooms')).rooms[0];
+    await api('POST', `/api/staff/rooms/${room.id}/doctor`, { name: 'MUDr. Test' });
+  });
+
   await step('registrácia → veľké číslo, pokyn, „Hotovo“ vráti na začiatok', async () => {
     const before = (await tickets()).length;
     await tapRegister();

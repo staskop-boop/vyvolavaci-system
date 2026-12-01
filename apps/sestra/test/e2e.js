@@ -22,7 +22,7 @@ const PASSWORD = 'Sestra-heslo-2026';
 let server = null;
 function startServer() {
   server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/index.js'], {
-    cwd: path.join(ROOT, 'server'), env: { ...process.env, ADNA_PORT: String(PORT), ADNA_DATA_DIR: DATA, ADNA_QUIET: '1' }, stdio: 'ignore',
+    cwd: path.join(ROOT, 'server'), env: { ...process.env, ADNA_PORT: String(PORT), ADNA_DATA_DIR: DATA, ADNA_QUIET: '1', ADNA_BEZ_KONTROLY_PERSONALU: '1' }, stdio: 'ignore',
   });
   return waitFor(async () => (await fetch(URL_BASE + '/api/health')).ok, 10000, 'server sa nespustil');
 }

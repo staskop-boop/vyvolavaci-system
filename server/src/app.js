@@ -45,6 +45,7 @@ function rateLimiter(max) {
 function createServer(opts = {}) {
   const database = opts.db || db.open(opts.dbFile || config.dbFile);
   const store = new Store(database);
+  if (opts.requireStaff === false) store.requireStaff = false;
   const auth = new Auth(database);
   const news = new News(() => store.getSettings(), { fetch: opts.newsFetch });
   if (opts.news !== false) news.start();

@@ -42,7 +42,7 @@ const hm = (minFromNow) => new Intl.DateTimeFormat('sk-SK', { timeZone: 'Europe/
   await new Promise((r) => feeds.listen(0, '127.0.0.1', r));
   const fb = `http://127.0.0.1:${feeds.address().port}`;
   proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'server/src/index.js')], {
-    env: { ...process.env, ADNA_PORT: String(PORT), ADNA_DATA_DIR: dataDir, ADNA_QUIET: '1' }, stdio: 'ignore' });
+    env: { ...process.env, ADNA_PORT: String(PORT), ADNA_DATA_DIR: dataDir, ADNA_QUIET: '1', ADNA_BEZ_KONTROLY_PERSONALU: '1' }, stdio: 'ignore' });
   for (let i = 0; i < 100; i++) { try { if ((await fetch(BASE + '/api/health')).ok) break; } catch {} await sleep(100); }
   const code = fs.readFileSync(path.join(dataDir, 'SETUP-KOD.txt'), 'utf8').match(/KOD:\s*(\S+)/)[1];
   await api('POST', '/api/setup', { setupCode: code, password: PASSWORD });
