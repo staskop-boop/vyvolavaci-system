@@ -556,7 +556,13 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await kiosk();
     await A.waitForFunction((n) => { const k = [...document.querySelectorAll('#live-now .stats-kpi')].find((x) => x.textContent.includes('čaká na sestru')); return k && Number(k.querySelector('b').textContent) === n; }, before + 1, { timeout: 8000 });
     await shot(A, '25-statistiky-priebezne');
+    // 2026-12-01 (Pali: „nič sa neprepína“): zvolené obdobie je zvýraznené a vypísané, nikdy pred ostrý štart 23. 11. 2026
+    await A.locator('#stats-form [data-range="0"].btn-active').waitFor();
     await A.click('#stats-form [data-range="29"]');
+    await A.locator('#stats-form [data-range="29"][aria-pressed=true]').waitFor();
+    assert.ok(await A.inputValue('#st-from') >= '2026-11-23', '30 dní nezačína pred ostrým štartom');
+    await A.locator('#stats-period', { hasText: 'Zobrazené obdobie' }).waitFor();
+    assert.equal(await A.locator('#stats-form [data-range="0"].btn-active').count(), 0, 'Dnes už nie je zvýraznené');
     await A.locator('#live-now').waitFor();   // obdobie po dnešok je tiež priebežné
     // 2026-11-30 (Pali): stĺpce Vyradení a Bez termínu – Pacienti = s plán. časom + vyradení + bez termínu
     await A.locator('.stats-table th', { hasText: 'Vyradení' }).waitFor();
