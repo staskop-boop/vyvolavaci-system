@@ -109,6 +109,26 @@ async function step(name, fn) { await fn(); passed++; console.log('  ✓ ' + nam
       await page.waitForSelector('a[href="/sestra/"]');
       await shot(page, 'prehlad-2-stav.png');
     });
+    await step('Kto je prihlásený: lekár prihlásený v Sestre sa ukáže pri ambulancii (2026-12-01)', async () => {
+      assert.match(await page.textContent('#prihlaseni'), /Nikto nie je prihlásený/);
+      const pc = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+      const sp = await pc.newPage();
+      await sp.goto(URL_BASE + '/sestra/');
+      await sp.fill('#un', 'kovac'); await sp.fill('#pw', 'Lekar-heslo-2026');
+      await sp.click('#login-btn');
+      await page.waitForFunction(() => /MUDr\. Kováč[\s\S]*lekár/.test(document.querySelector('#prihlaseni')?.innerText || ''), null, { timeout: 8000 });
+      assert.match(await page.textContent('.rooms'), /● prihlásený/);
+      assert.ok(!/Správca \(admin\)/.test(await page.textContent('#prihlaseni')), 'Prehľad v mobile sa neráta');
+      await page.evaluate(() => document.getElementById('prihlaseni').scrollIntoView());
+      await shot(page, 'prehlad-5-prihlaseni.png');
+      await pc.close();
+      await page.waitForFunction(() => !/MUDr\. Kováč/.test(document.querySelector('#prihlaseni')?.innerText || ''), null, { timeout: 8000 });
+    });
+    await step('Odpracované dni lekárov a sestier (správca)', async () => {
+      await page.waitForFunction(() => /Lekári[\s\S]*MUDr\. Kováč[\s\S]*Sestry[\s\S]*Bc\. Nováková/i.test(document.querySelector('#odpracovane')?.innerText || ''), null, { timeout: 8000 });
+      await page.evaluate(() => document.getElementById('odpracovane').scrollIntoView());
+      await shot(page, 'prehlad-6-odpracovane-dni.png');
+    });
     await step('Lekári za obdobie: Týždeň, Mesiac, Od – do', async () => {
       await page.click('[data-period="tyzden"]');
       await page.waitForSelector('text=Lekári tento týždeň');
@@ -149,6 +169,7 @@ async function step(name, fn) { await fn(); passed++; console.log('  ✓ ' + nam
       await page.waitForTimeout(800);
       const t = await page.textContent('main');
       assert.ok(!/Dnes spolu/.test(t) && !/Lekári dnes|Lekári tento/.test(t));
+      assert.ok(!/Odpracované dni/.test(t), 'odpracované dni vidí len správca');
       assert.equal(await page.textContent('#brand-sub'), 'MUDr. Kováč');
     });
     await step('Bez JavaScriptových chýb', async () => { assert.deepEqual(errors, []); });

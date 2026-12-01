@@ -31,7 +31,7 @@
   function showLogin(msg) {
     if (S.conn) { S.conn.stop(); S.conn = null; }
     clearInterval(S.statsTimer);
-    S.user = null; S.staff = null; S.today = null; S.todayErr = null; S.week = null; S.weekErr = null; S.docToday = null; S.nurseWeek = null;   // po odhlásení nič z predchádzajúceho konta
+    S.user = null; S.staff = null; S.today = null; S.todayErr = null; S.week = null; S.weekErr = null; S.docToday = null; S.nurseWeek = null; S.work = null; S.workErr = null;   // po odhlásení nič z predchádzajúceho konta
     $('#topbar').hidden = true;
     view.innerHTML = `<section class="card login">
       <img class="login-logo" src="adna-logo.png" alt="AdNa s.r.o.">
@@ -92,6 +92,8 @@
       try { S.nurseWeek = await api(`/api/admin/stats?from=${from}&to=${to}&groupBy=nurse`); } catch { S.nurseWeek = null; }
       try { S.week = await api(`/api/admin/stats?from=${from}&to=${to}&groupBy=doctor`); S.weekErr = null; }
       catch (e) { S.week = null; S.weekErr = e.message; }
+      try { S.work = await api(`/api/admin/work-days?from=${from}&to=${to}`); S.workErr = null; }
+      catch (e) { S.work = null; S.workErr = e.message; }
     }
     render();
   }
@@ -125,16 +127,37 @@
         ${kpi(st.counts.done || 0, 'ukončených dnes', '', 'kpi-ok')}
         ${st.counts.absent ? kpi(st.counts.absent, 'neprišli / odišli') : ''}
       </div></section>
+      ${renderOnline(st)}
       ${renderRooms(st, w, c)}
       ${renderWaiting(st, w)}
       ${renderToday()}
       ${renderWeek()}
+      ${renderWork()}
       ${S.user.role === 'admin' ? '<p class="foot"><a class="btn" href="/sestra/">Otvoriť plnú aplikáciu Sestra (história, štatistiky za obdobie)</a></p>' : ''}
       <p class="foot hint">Prehľad je len na čítanie. Identifikátory pacientov sa tu nezobrazujú.</p>`;
     window.scrollTo(0, y);
   }
 
   const pac = (n) => (n === 1 ? 'pacienta' : 'pacientov');
+
+  // ---------- 2026-12-01 (Pali): kto je práve prihlásený na ambulancii (sestry aj lekári) ----------
+  const KIND = { doctor: 'lekár', nurse: 'sestra', staff: 'personál', room: 'počítač ambulancie', admin: 'správca' };
+  const onDot = (st, kind, name) => ((st.online || []).some((o) => o.kind === kind && o.name === name)
+    ? ' <span class="on-dot" title="Prihlásený v aplikácii Sestra">● prihlásený</span>' : ' <span class="off-dot">neprihlásený</span>');
+  function renderOnline(st) {
+    const on = st.online || [];
+    const rooms = (st.rooms || []).filter((r) => r.active && !(st.roomsClosed || []).includes(r.id));
+    const person = (o) => `<li><span class="on-mark" aria-hidden="true">●</span> <b>${esc(o.kind === 'room' ? 'Konto ' + o.name : o.kind === 'admin' ? 'Správca (' + o.name + ')' : o.name)}</b>
+      <span class="hint">${esc(KIND[o.kind] || '')}${/mobil/i.test(o.device) ? ' · v mobile' : ''} · od ${fmtTime(o.since)}</span></li>`;
+    const groups = rooms.map((r) => ({ name: r.name, list: on.filter((o) => o.roomId === r.id) }));
+    const rest = on.filter((o) => !rooms.some((r) => r.id === o.roomId));
+    if (rest.length) groups.push({ name: 'Bez ambulancie', list: rest });
+    const people = on.filter((o) => ['doctor', 'nurse', 'staff'].includes(o.kind)).length;
+    return `<section class="card" id="prihlaseni"><h2>Kto je prihlásený <span class="count">${people}</span></h2>
+      <p class="hint">Prihlásení v aplikácii Sestra práve teraz (počítač v ambulancii alebo mobil). Prehľad v mobile sa nepočíta.</p>
+      <div class="online">${groups.map((g) => `<div class="online-room"><h3>${esc(g.name)}</h3>
+        ${g.list.length ? `<ul>${g.list.map(person).join('')}</ul>` : '<p class="hint">Nikto nie je prihlásený.</p>'}</div>`).join('')}</div></section>`;
+  }
   function renderRooms(st, w, c) {
     const rooms = (st.rooms || []).filter((r) => r.active);
     if (!rooms.length) return '';
@@ -154,7 +177,7 @@
         : atDoc.length ? '<span class="pill pill-red">Pacient u lekára</span>'
         : atNurse.length || atFinal.length ? '<span class="pill pill-blush">Pacient u sestry</span>' : '<span class="pill pill-ok">Voľná</span>';
       const who = (list, label) => list.map((t) => `<li>Pacient č. <b class="code">${esc(t.code)}</b> – ${label} <span class="hint">od ${fmtTime(t.calledAt)} (${fmtMin(minsSince(t.calledAt))})</span></li>`).join('');
-      const people = [st.doctors?.[r.id] && `Lekár: <b>${esc(st.doctors[r.id])}</b>`, st.nurses?.[r.id] && `Sestra: <b>${esc(st.nurses[r.id])}</b>`].filter(Boolean).join(' · ');
+      const people = [st.doctors?.[r.id] && `Lekár: <b>${esc(st.doctors[r.id])}</b>${onDot(st, 'doctor', st.doctors[r.id])}`, st.nurses?.[r.id] && `Sestra: <b>${esc(st.nurses[r.id])}</b>${onDot(st, 'nurse', st.nurses[r.id])}`].filter(Boolean).join(' · ');
       // koľko pacientov dnes lekár tejto ambulancie vyšetril (správca: podľa lekára, inak podľa ambulancie)
       const dn = st.doctors?.[r.id];
       const dRow = S.docToday && dn ? (S.docToday.doctors || []).find((x) => x.doctor === dn) : null;
@@ -273,6 +296,26 @@
     const forgotBox = nf.length || df.length ? `<div class="banner warn" role="status">⚠ <b>Zabudnuté ukončenia</b> (server pacienta ukončil sám po 2 h):
       ${[...nf.map((r) => `${esc(r.doctor)} ${r.forgot}×`), ...df.map((r) => `${esc(r.doctor)} ${r.forgot}× (neposlal na ukončenie)`)].join(', ')}</div>` : '';
     return `<section class="card" id="lekari"><h2>${title}</h2><div class="chips" role="group" aria-label="Obdobie">${chips}</div>${custom}${forgotBox}${body}</section>`;
+  }
+
+  // ---------- 2026-12-01 (Pali): koľko dní kto robil – lekári, sestry, ostatný personál (len správca) ----------
+  function renderWork() {
+    if (!S.user || S.user.role !== 'admin') return '';
+    const { from, to } = periodRange(), d = S.work;
+    const head = `<p class="hint">${from === to ? esc(fmtDay(from)) : `${esc(fmtDay(from))} – ${esc(fmtDay(to))}`} · obdobie sa mení tlačidlami pri lekároch vyššie</p>`;
+    let body;
+    if (S.workErr) body = err('Odpracované dni sa nepodarilo načítať: ' + S.workErr);
+    else if (!d || d.from !== from || d.to !== to) body = '<p class="hint">Načítavam…</p>';
+    else if (!d.people.length) body = '<p class="hint">Za toto obdobie nikto nepracoval (nikto nebol zadaný ani prihlásený).</p>';
+    else {
+      const G = [['doctor', 'Lekári'], ['nurse', 'Sestry'], ['staff', 'Ostatný personál']];
+      body = `<div class="scroll"><table class="tbl"><thead><tr><th>Meno</th><th class="num">Dní</th><th class="num">S pacientmi</th><th>Ambulancia</th></tr></thead><tbody>
+        ${G.map(([k, l]) => { const xs = d.people.filter((p) => p.kind === k); return xs.length ? `<tr class="grp"><th colspan="4">${l}</th></tr>` + xs.map((p) => `<tr><td>${esc(p.name)}</td>
+          <td class="num"><b>${p.days}</b></td><td class="num">${p.patientDays}</td><td class="hint">${esc(p.rooms.join(', ') || '–')}</td></tr>`).join('') : ''; }).join('')}
+        </tbody></table></div>
+        <p class="hint">Deň sa počíta, keď bol človek v ten deň ráno zadaný pri ambulancii, prihlásil sa vlastným kontom v aplikácii Sestra, alebo bol pri vyvolaní pacienta. S pacientmi = dni, keď mal aspoň jedného pacienta. Dní, keď sa v ambulancii pracovalo: <b>${d.openDays}</b>. Počíta sa od 23. 11. 2026, prihlásenia od 1. 12. 2026.</p>`;
+    }
+    return `<section class="card" id="odpracovane"><h2>Odpracované dni</h2>${head}${body}</section>`;
   }
 
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user) { loadStats(); render(); } });

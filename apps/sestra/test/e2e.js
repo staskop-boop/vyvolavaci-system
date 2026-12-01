@@ -571,6 +571,13 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await A.locator('.stats-table th', { hasText: 'Ø u sestry' }).waitFor();
     await A.locator('.stats-table th', { hasText: 'Ø u lekára' }).waitFor();
     await shot(A, '28-statistiky-vykony');
+    // 2026-12-01 (Pali): kto je prihlásený (v „Práve teraz“) a odpracované dni personálu
+    await A.locator('#live-now #prihlaseni').waitFor();
+    await A.locator('#live-now .online-person', { hasText: 'správca' }).first().waitFor();
+    await A.click('[data-group=days]');
+    await A.locator('.stats-table th', { hasText: 'Odpracované dni' }).waitFor();
+    await A.locator('#stats-out .stats-kpi', { hasText: 'dní, keď sa v ambulancii pracovalo' }).waitFor();
+    await shot(A, '29-statistiky-odpracovane-dni');
     await A.click('[data-group=doctor]');
     await A.click('.tab[data-view=queue]');
     ok('štatistiky za dnešok sa obnovujú samy a ukazujú stav „Práve teraz“');
