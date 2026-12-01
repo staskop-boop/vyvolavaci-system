@@ -106,12 +106,18 @@ function kontext(store) {
 
 // ---------- všetky štatistiky (2026-11-30, Pali: „daj možnosť všetkých štatistík“) ----------
 const SKUPINY = { spolu: null, lekar: 'doctor', sestra: 'nurse', ambulancia: 'room', sluzba: 'type', den: 'den' };
-const statRiadok = (x) => ({ nazov: x.doctor, pacientov: x.patients, ukoncenych: x.done, neprisli: x.absent, otvorenych: x.open, dni: x.days,
-  cakanieKSestrePriemerMin: x.avgWait, cakanieMedianMin: x.medianWait, cakanieMaxMin: x.maxWait,
+// 2026-12-01 (kontrola štatistík): avgWait a avgExam znamenajú pri členení podľa lekára „čakanie na lekára“ a „u lekára“,
+// pri sestrách „u sestry“ – agent ich predtým dostal vždy ako „čakanie k sestre“ a „celá návšteva“ a mohol odpovedať zle.
+const statRiadok = (x, grp = 'room') => ({ nazov: x.doctor, pacientov: x.patients, ukoncenych: x.done, neprisli: x.absent, otvorenych: x.open, dni: x.days,
+  ...(grp === 'doctor'
+    ? { cakanieNaLekaraPriemerMin: x.avgWait, cakanieNaLekaraMedianMin: x.medianWait, cakanieNaLekaraMaxMin: x.maxWait }
+    : { cakanieKSestrePriemerMin: x.avgWait, cakanieKSestreMedianMin: x.medianWait, cakanieKSestreMaxMin: x.maxWait }),
   sTerminom: x.planned, meskanieKSestrePriemerMin: x.avgDelay, meskanieMaxMin: x.maxDelay, nacas: x.onTime, meskanieNad15: x.late15,
   meskanieKLekaroviPriemerMin: x.avgDocDiff, meskanieKLekaroviNad15: x.docLate15,
-  celaNavstevaPriemerMin: x.avgExam, celaNavstevaMedianMin: x.medianExam, celaNavstevaP80Min: x.p80Exam, sCelymPriechodom: x.examCount,
-  uSestryMedianMin: x.medianNurse, cakanieNaLekaraMedianMin: x.medianDoctorWait, uLekaraMedianMin: x.medianDoctor,
+  ...(grp === 'doctor' ? { uLekaraPriemerMin: x.avgExam, uLekaraMedianMin: x.medianExam, uLekaraP80Min: x.p80Exam, sCasomULekara: x.examCount }
+    : grp === 'nurse' ? { uSestryPriemerMin: x.avgExam, uSestryMedianMin: x.medianExam, uSestryP80Min: x.p80Exam, sCasomUSestry: x.examCount }
+    : { celaNavstevaPriemerMin: x.avgExam, celaNavstevaMedianMin: x.medianExam, celaNavstevaP80Min: x.p80Exam, sCelymPriechodom: x.examCount,
+      uSestryMedianMin: x.medianNurse, cakanieNaLekaraMedianMin: x.medianDoctorWait, uLekaraMedianMin: x.medianDoctor }),
   poslaniKLekarovi: x.toDoctor, priamoLekar: x.direct, zabudnuteUkoncenia: x.forgot, vyradeniZoStatistik: x.statsOff,
   ...(x.plannedMin !== undefined ? { planMin: x.plannedMin, nadPlan: x.overPlan } : {}) });
 const NASTROJ = {
@@ -169,10 +175,12 @@ function statistiky(store, inp) {
     }
     return { obdobie: { od, do: dO }, clenenie: 'den', dni: out };
   }
-  const st = store.doctorStats(od, dO, SKUPINY[cl] || 'room');
-  const r = { obdobie: { od, do: dO }, clenenie: cl, spolu: statRiadok({ ...st.total, doctor: 'Spolu' }),
-    ukonceneLenUSestry: st.nurseOnly, dovodyBezLekara: st.nurseOnlyReasons };
-  if (cl !== 'spolu') r.skupiny = st.doctors.map(statRiadok);
+  const grp = SKUPINY[cl] || 'room';
+  const st = store.doctorStats(od, dO, grp);
+  const r = { obdobie: { od, do: dO }, clenenie: cl, spolu: statRiadok({ ...st.total, doctor: 'Spolu' }, grp),
+    ...(grp === 'doctor' ? { ukonceneLenUSestry: st.nurseOnly, dovodyBezLekara: st.nurseOnlyReasons,
+      poznamka: 'Pri lekároch sú len pacienti, ktorí boli u lekára; ukonceneLenUSestry k nim treba pripočítať, aby súčet sedel s ambulanciami.' } : {}) };
+  if (cl !== 'spolu') r.skupiny = st.doctors.map((x) => statRiadok(x, grp));
   return r;
 }
 

@@ -101,4 +101,9 @@ test('Teams bot: agent si vyžiada štatistiky za ľubovoľné obdobie a členen
   assert.ok(tb.statistiky(s.store, { od: '2026-11-23', do: '2027-03-01', clenenie: 'den' }).chyba || dnes < '2026-12-24');
   assert.ok(Array.isArray(tb.statistiky(s.store, { od: '2026-11-23', do: dnes, clenenie: 'den' }).dni));
   assert.ok(tb.statistiky(s.store, { od: dnes, do: dnes, clenenie: 'lekar' }).skupiny);
+  // 2026-12-01: pri lekároch je čakanie „na lekára“ a čas „u lekára“, pri sestrách „u sestry“ – nie „k sestre“ / „celá návšteva“
+  { const l = tb.statistiky(s.store, { od: dnes, do: dnes, clenenie: 'lekar' }), n = tb.statistiky(s.store, { od: dnes, do: dnes, clenenie: 'sestra' }), a = tb.statistiky(s.store, { od: dnes, do: dnes, clenenie: 'ambulancia' });
+    assert.ok('cakanieNaLekaraPriemerMin' in l.spolu && 'uLekaraPriemerMin' in l.spolu && !('cakanieKSestrePriemerMin' in l.spolu) && 'ukonceneLenUSestry' in l);
+    assert.ok('uSestryPriemerMin' in n.spolu && !('celaNavstevaPriemerMin' in n.spolu));
+    assert.ok('cakanieKSestrePriemerMin' in a.spolu && 'celaNavstevaPriemerMin' in a.spolu && !('ukonceneLenUSestry' in a)); }
 });

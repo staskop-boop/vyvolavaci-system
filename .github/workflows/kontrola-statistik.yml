@@ -1,0 +1,44 @@
+# Kontrola štatistík na ostrom serveri (2026-12-01, Pali): prepočíta čísla nezávisle z kópie databázy a porovná ich so serverom,
+# a vyskúša tlačidlá obdobia v Sestra → Štatistiky. Len čítanie. Databáza ostáva len v behu (neukladá sa ako artefakt),
+# do logu idú iba súhrnné čísla a anonymné označenia – repozitár je verejný.
+name: Kontrola štatistík
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/kontrola-statistik.yml', 'server/scripts/kontrola-statistik*.js']
+concurrency: { group: kontrola-statistik, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  kontrola:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ADNA_URL: https://vyvolavaci.adna.sk
+      HESLO: ${{ secrets.ADNA_NOVE_HESLO }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Prihlásenie a kópia databázy
+        run: |
+          set -e
+          [ -n "$HESLO" ] || { echo "::error::⚠ Chýba tajomstvo ADNA_NOVE_HESLO."; exit 1; }
+          jq -cn --arg p "$HESLO" '{username:"admin", password:$p, deviceLabel:"Kontrola štatistík (GitHub)"}' \
+            | curl -fsS -m 30 -c c.txt -H 'Content-Type: application/json' -d @- "$ADNA_URL/api/auth/login" -o /dev/null
+          curl -fsS -m 120 -b c.txt "$ADNA_URL/api/admin/backup" -o "$RUNNER_TEMP/adna.db"
+          echo "Kópia databázy: $(stat -c %s "$RUNNER_TEMP/adna.db") B"
+          T=$(awk '$6=="adna_session"{print $7}' c.txt); echo "::add-mask::$T"
+          echo "ADNA_COOKIE=adna_session=$T" >> "$GITHUB_ENV"
+      - name: Nezávislý prepočet a porovnanie
+        run: node --disable-warning=ExperimentalWarning server/scripts/kontrola-statistik.js "$RUNNER_TEMP/adna.db"
+      - name: Tlačidlá obdobia v Štatistikách (prehliadač)
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm i -s playwright@1.49.1 >/dev/null && npx playwright install --with-deps chromium >/dev/null 2>&1
+          cd "$GITHUB_WORKSPACE" && PW_PATH="$RUNNER_TEMP/pw/node_modules/playwright" node server/scripts/kontrola-statistik-ui.js
+      - name: Odhlásenie a zmazanie kópie
+        if: always()
+        run: |
+          curl -s -m 20 -b c.txt -X POST -H 'Content-Type: application/json' -d '{}' "$ADNA_URL/api/auth/logout" -o /dev/null || true
+          rm -f "$RUNNER_TEMP/adna.db" c.txt

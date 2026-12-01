@@ -72,6 +72,8 @@ main { max-width: 1600px; margin: 0 auto; padding: 20px; outline: none; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn-primary { background: var(--red); color: #fff; border-color: var(--red); box-shadow: 0 6px 16px rgba(188,26,33,0.22); }
 .btn-primary:hover:not(:disabled) { background: var(--red-dark); border-color: var(--red-dark); }
+.btn-active, .btn-active:hover:not(:disabled) { background: var(--adna-accent); color: #fff; border-color: var(--adna-accent); }
+.stats-period { margin: 0; }
 .btn-dark { background: var(--black); color: #fff; border-color: var(--black); }
 .btn-dark:hover:not(:disabled) { background: #000; border-color: #000; }
 .btn-danger { background: #fff; color: var(--adna-danger); border-color: #efb7b0; }

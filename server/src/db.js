@@ -131,6 +131,7 @@ function open(file = config.dbFile) {
   db.exec(SCHEMA);
   migrate(db);
   try { jednorazoveVyradenia(db); } catch (e) { console.error('⚠ Jednorazové vyradenie zo štatistík zlyhalo:', e.message); }
+  try { jednorazoveDoplneniaLekara(db); } catch (e) { console.error('⚠ Jednorazové doplnenie lekára zlyhalo:', e.message); }
   try { ostryStart(db, file); } catch (e) { console.error('⚠ Vymazanie údajov spred ostrej prevádzky zlyhalo – nič sa nezmazalo:', e.message); }
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
   return db;
@@ -201,6 +202,38 @@ function jednorazoveVyradenia(db) {
   }
 }
 
+/**
+ * 2026-12-01 (Pali): v Ambulancii č. 2 bol vyvolaný pacient bez zadaného lekára – v štatistikách vznikol riadok
+ * „Lekár nebol zadaný“. Celý deň tam ordinoval jediný lekár, preto sa jeho meno jednorazovo doplní do vyvolaní
+ * bez lekára. Doplní sa len vtedy, keď je v tej ambulancii v ten deň zapísaný práve jeden lekár (inak sa nič nemení).
+ */
+const JEDNORAZOVE_DOPLNENIA_LEKARA = [
+  { key: 'doplnLekara:2026-12-01#amb2', day: '2026-12-01', room: 'Ambulancia č. 2' },
+];
+const UDALOSTI_S_LEKAROM = "('call','recall','to_doctor','to_nurse','to_final','final_back','auto_done')";
+function jednorazoveDoplneniaLekara(db) {
+  for (const v of JEDNORAZOVE_DOPLNENIA_LEKARA) {
+    if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(v.key)) continue;
+    const room = db.prepare('SELECT id FROM rooms WHERE name = ?').get(v.room);
+    if (!room) { db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(v.key, JSON.stringify({ at: new Date().toISOString(), room: null })); continue; }
+    const doctors = db.prepare(`SELECT DISTINCT e.doctor FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
+      WHERE t.day = ? AND e.room_id = ? AND e.doctor IS NOT NULL AND e.type IN ${UDALOSTI_S_LEKAROM}`).all(v.day, room.id).map((r) => r.doctor);
+    // ak je deň ešte dnes a zapísaný lekár zatiaľ nie je, nič sa nemení a kľúč sa neuloží (skúsi sa pri ďalšom spustení)
+    if (!doctors.length && v.day >= new Date().toISOString().slice(0, 10)) continue;
+    let fixed = 0;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (doctors.length === 1) {
+        fixed = db.prepare(`UPDATE ticket_events SET doctor = ? WHERE doctor IS NULL AND room_id = ? AND type IN ${UDALOSTI_S_LEKAROM}
+          AND ticket_id IN (SELECT id FROM tickets WHERE day = ?)`).run(doctors[0], room.id, v.day).changes;
+      }
+      db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(v.key, JSON.stringify({ at: new Date().toISOString(), doctors, fixed }));
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+    if (fixed) console.log(`Doplnený lekár ${doctors[0]} do ${fixed} vyvolaní (${v.day}, ${v.room}).`);
+  }
+}
+
 /** v2: plánovaný čas vyšetrenia a zdroj čísla (tablet / kartička od sestry). Bezpečné aj pri opakovanom spustení. */
 function migrate(db) {
   const cols = db.prepare('PRAGMA table_info(tickets)').all().map((c) => c.name);
@@ -257,4 +290,4 @@ function tx(db, fn) {
   }
 }
 
-module.exports = { open, tx, SCHEMA };
+module.exports = { jednorazoveDoplneniaLekara, JEDNORAZOVE_DOPLNENIA_LEKARA, open, tx, SCHEMA };

@@ -79,22 +79,28 @@
   }
   let statsT = null;
   function statsSoon() { clearTimeout(statsT); statsT = setTimeout(loadStats, 1500); }
+  // 2026-12-01: starší (pomalší) dopyt nesmie prepísať novší – inak po prepnutí obdobia ostalo „Načítavam…“ alebo staré obdobie
+  let statsSeq = 0;
   async function loadStats() {
     if (!S.user) return;
+    const seq = ++statsSeq;
     // dnešné štatistiky – sestra a správca (lekárske konto ich nemá, vidí len živý stav)
     if (!S.user.doctorName) {
       try { S.today = await api('/api/staff/today-stats'); S.todayErr = null; } catch (e) { if (e.status === 401) return showLogin('Prihlásenie vypršalo. Prihláste sa znova.'); S.todayErr = e.status === 403 ? null : e.message; }
     }
     if (S.user.role === 'admin') {
       const td = isoDay(new Date());
-      try { S.docToday = await api(`/api/admin/stats?from=${td}&to=${td}&groupBy=doctor`); } catch { S.docToday = null; }
       const { from, to } = periodRange();
-      try { S.nurseWeek = await api(`/api/admin/stats?from=${from}&to=${to}&groupBy=nurse`); } catch { S.nurseWeek = null; }
-      try { S.week = await api(`/api/admin/stats?from=${from}&to=${to}&groupBy=doctor`); S.weekErr = null; }
-      catch (e) { S.week = null; S.weekErr = e.message; }
-      try { S.work = await api(`/api/admin/work-days?from=${from}&to=${to}`); S.workErr = null; }
-      catch (e) { S.work = null; S.workErr = e.message; }
+      let docToday = null, nurseWeek = null, week = null, weekErr = null, work = null, workErr = null;
+      [docToday, nurseWeek, week, work] = await Promise.all([
+        api(`/api/admin/stats?from=${td}&to=${td}&groupBy=doctor`).catch(() => null),
+        api(`/api/admin/stats?from=${from}&to=${to}&groupBy=nurse`).catch(() => null),
+        api(`/api/admin/stats?from=${from}&to=${to}&groupBy=doctor`).catch((e) => { weekErr = e.message; return null; }),
+        api(`/api/admin/work-days?from=${from}&to=${to}`).catch((e) => { workErr = e.message; return null; })]);
+      if (seq !== statsSeq) return;   // medzitým sa prepnulo obdobie – výsledok patrí novšiemu dopytu
+      Object.assign(S, { docToday, nurseWeek, week, weekErr, work, workErr });
     }
+    if (seq !== statsSeq) return;
     render();
   }
 

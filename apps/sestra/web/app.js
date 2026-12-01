@@ -1553,33 +1553,45 @@
   const mins = (m) => (m == null ? '–' : m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
   const pct = (a, b) => (b ? Math.round((a / b) * 100) + ' %' : '–');
 
+  // 2026-12-01 (Pali): štatistiky sa počítajú od ostrého štartu – skoršie obdobie sa posunie, aby bolo vidno, čo sa naozaj počíta
+  const STATS_START = '2026-11-23';
+  /** Obdobie podľa tlačidla (0 = dnes, 6 = 7 dní, 29 = 30 dní, month = tento mesiac). */
+  const statsRange = (today, range) => {
+    const d = new Date(today + 'T12:00:00');
+    if (range === 'month') d.setDate(1); else d.setDate(d.getDate() - Number(range));
+    return { from: isoDay(d) < STATS_START ? STATS_START : isoDay(d), to: today };
+  };
   async function renderStats() {
     if (S.user.role !== 'admin') { $view.innerHTML = '<div class="center-msg">Štatistiky vidí len správca.</div>'; return; }
     const today = (S.staff && S.staff.day) || isoDay(new Date());
     if (!S.statsTo) S.statsTo = today;
-    if (!S.statsFrom) { const d = new Date(today + 'T12:00:00'); d.setDate(d.getDate() - 29); S.statsFrom = isoDay(d); }
+    if (!S.statsFrom) { S.statsFrom = statsRange(today, '29').from; }
+    if (S.statsTo > today) S.statsTo = today;
+    if (S.statsFrom < STATS_START) S.statsFrom = STATS_START;
+    if (S.statsTo < S.statsFrom) S.statsTo = S.statsFrom;
+    // zvýrazní tlačidlo, ktorého obdobie je práve zobrazené (napr. 1. deň v mesiaci je „Tento mesiac“ = „Dnes“)
+    const activeRange = ['0', '6', '29', 'month'].filter((k) => { const r = statsRange(today, k); return r.from === S.statsFrom && r.to === S.statsTo; });
+    const rbtn = (k, l) => `<button class="btn ${activeRange.includes(k) ? 'btn-active' : ''}" type="button" data-range="${k}" aria-pressed="${activeRange.includes(k)}">${l}</button>`;
     $view.innerHTML = `<div class="stack">
       <section class="card stack"><div class="section-title"><h2>Štatistiky</h2><span class="hint">Vidí len správca</span></div>
         <div class="row" role="group" aria-label="Zobraziť podľa" style="gap:8px;flex-wrap:wrap">${[['doctor', 'Lekári'], ['nurse', 'Sestry'], ['room', 'Ambulancie'], ['type', 'Výkony'], ['days', 'Odpracované dni']].map(([k, l]) =>
           `<button class="btn btn-sm ${(S.statsGroup || 'doctor') === k ? 'btn-primary' : ''}" type="button" data-group="${k}">${l}</button>`).join('')}</div>
         <form class="stats-filter" id="stats-form">
-          <div class="field"><label for="st-from">Od</label><input type="date" id="st-from" value="${esc(S.statsFrom)}" max="${esc(today)}"></div>
-          <div class="field"><label for="st-to">Do</label><input type="date" id="st-to" value="${esc(S.statsTo)}" max="${esc(today)}"></div>
+          <div class="field"><label for="st-from">Od</label><input type="date" id="st-from" value="${esc(S.statsFrom)}" min="${STATS_START}" max="${esc(today)}"></div>
+          <div class="field"><label for="st-to">Do</label><input type="date" id="st-to" value="${esc(S.statsTo)}" min="${STATS_START}" max="${esc(today)}"></div>
           <button class="btn btn-primary" type="submit">Zobraziť</button>
-          <button class="btn" type="button" data-range="0">Dnes</button>
-          <button class="btn" type="button" data-range="6">7 dní</button>
-          <button class="btn" type="button" data-range="29">30 dní</button>
-          <button class="btn" type="button" data-range="month">Tento mesiac</button>
-        </form></section>
+          ${rbtn('0', 'Dnes')}${rbtn('6', '7 dní')}${rbtn('29', '30 dní')}${rbtn('month', 'Tento mesiac')}
+        </form>
+        <p class="hint stats-period" id="stats-period">Zobrazené obdobie: <b>${esc(S.statsFrom === S.statsTo ? fmtDay(S.statsFrom) : `${fmtDay(S.statsFrom)} – ${fmtDay(S.statsTo)}`)}</b>
+          · štatistiky sa počítajú od ostrého štartu ${esc(fmtDay(STATS_START))}</p></section>
       <div id="stats-out"><div class="center-msg">Načítavajú sa štatistiky…</div></div></div>`;
     const form = document.getElementById('stats-form');
-    form.onsubmit = (e) => { e.preventDefault(); S.statsFrom = val('st-from'); S.statsTo = val('st-to'); renderStats(); };
+    form.onsubmit = (e) => { e.preventDefault(); const a = val('st-from'), b = val('st-to'); if (a && b) { S.statsFrom = a <= b ? a : b; S.statsTo = a <= b ? b : a; } renderStats(); };
     $view.querySelectorAll('[data-group]').forEach((b) => { b.onclick = () => { S.statsGroup = b.dataset.group; renderStats(); }; });
     const grp = S.statsGroup || 'doctor';
     form.querySelectorAll('[data-range]').forEach((b) => { b.onclick = () => {
-      const d = new Date(today + 'T12:00:00');
-      if (b.dataset.range === 'month') d.setDate(1); else d.setDate(d.getDate() - Number(b.dataset.range));
-      S.statsFrom = isoDay(d); S.statsTo = today; renderStats();
+      const r = statsRange(today, b.dataset.range);
+      S.statsFrom = r.from; S.statsTo = r.to; renderStats();
     }; });
     await loadStats(false);
   }
