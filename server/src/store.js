@@ -519,29 +519,25 @@ class Store extends EventEmitter {
     return { roomsClosed: ids };
   }
   /**
-   * 2026-12-01 (Pali): kým pri ambulancii nie je dnes zadaný personál (lekár alebo sestra), prvého pacienta
-   * do nej pridať nemožno. roomId = null (spoločný pacient, tablet) → stačí personál v ktorejkoľvek ordinujúcej
-   * ambulancii. Keď už dnes pacient v ambulancii je, ďalší sa pridá vždy.
+   * 2026-12-01 (Pali): „nemôže byť nezadaný lekár, stále musí byť niekto“ – pacienta do ambulancie nemožno pridať ani vyvolať
+   * (ani poslať rovno k lekárovi), kým tam nie je dnes zadaný lekár. Inak by v štatistikách vznikol riadok „Lekár nebol zadaný“.
+   * roomId = null (spoločný pacient, tablet) → stačí lekár v ktorejkoľvek ordinujúcej ambulancii.
    */
-  requireStaffForFirst(roomId, { kiosk = false } = {}) {
+  requireDoctor(roomId, { kiosk = false, action = 'add' } = {}) {
     if (!this.requireStaff) return;
-    const day = clock.today();
     const doctors = this.doctorsToday();
-    const nurses = this.nursesToday();
-    const hasStaff = (id) => !!(doctors[id] || nurses[id]);
     if (roomId != null) {
-      if (hasStaff(roomId)) return;
-      const any = this.db.prepare('SELECT 1 FROM tickets WHERE day = ? AND (home_room_id = ? OR room_id = ?) LIMIT 1').get(day, roomId, roomId);
-      if (any) return;
+      if (doctors[roomId]) return;
       const room = this.getRoom(roomId);
-      throw new AppError(409, 'NO_STAFF', `${room ? room.name : 'Ambulancia'}: ešte nie je zadaný personál (lekár ani sestra). Najprv ho zadajte tlačidlom „⚠ Zadať lekára“, potom pridajte prvého pacienta.`);
+      throw new AppError(409, 'NO_STAFF', `${room ? room.name : 'Ambulancia'}: nie je zadaný lekár. ${action === 'call'
+        ? 'Pred vyvolaním pacienta zadajte lekára tlačidlom „⚠ Zadať lekára“.'
+        : 'Najprv zadajte lekára tlačidlom „⚠ Zadať lekára“, potom pridajte pacienta.'}`);
     }
     const closed = this.roomsClosedToday();
-    if (this.listRooms({ activeOnly: true }).some((r) => !closed.includes(r.id) && hasStaff(r.id))) return;
-    if (this.db.prepare('SELECT 1 FROM tickets WHERE day = ? LIMIT 1').get(day)) return;
+    if (this.listRooms({ activeOnly: true }).some((r) => !closed.includes(r.id) && doctors[r.id])) return;
     throw new AppError(409, 'NO_STAFF', kiosk
       ? 'Sestra ešte nezačala prijímať pacientov. Posaďte sa, prosím, a skúste to o chvíľu znova alebo sa obráťte na sestru.'
-      : 'V žiadnej ambulancii ešte nie je zadaný personál (lekár ani sestra). Najprv ho zadajte tlačidlom „⚠ Zadať lekára“, potom pridajte prvého pacienta.');
+      : 'V žiadnej ambulancii nie je zadaný lekár. Najprv zadajte lekára tlačidlom „⚠ Zadať lekára“, potom pridajte pacienta.');
   }
   /** Keď sa do „zatvorenej“ ambulancie zadá lekár alebo z nej niekto vyvolá, dnes zas ordinuje. */
   reopenRoom(roomId) {
@@ -693,7 +689,7 @@ class Store extends EventEmitter {
       const ex = this.db.prepare('SELECT id FROM tickets WHERE request_id = ?').get(requestId);
       if (ex) return { id: ex.id, duplicate: true };
       if (ended) throw new AppError(409, 'DAY_ENDED', 'Príjem pacientov je na dnes ukončený. Obráťte sa, prosím, na sestru.');
-      this.requireStaffForFirst(null, { kiosk: true });
+      this.requireDoctor(null, { kiosk: true });
       const day = clock.today();
       const { last_seq: seq } = this.db.prepare(`INSERT INTO day_counters (day, last_seq) VALUES (?, 1)
         ON CONFLICT(day) DO UPDATE SET last_seq = last_seq + 1 RETURNING last_seq`).get(day);
@@ -756,7 +752,7 @@ class Store extends EventEmitter {
       const dup = this.db.prepare(`SELECT t.code, t.status, h.name AS home FROM tickets t LEFT JOIN rooms h ON h.id = t.home_room_id
         WHERE t.day = ? AND t.code = ? AND t.status IN ('waiting','called')`).get(day, code);
       if (dup) throw conflict(`Označenie ${code} je už v zozname${dup.home ? ` (${dup.home})` : ''} – ${STATUS_TEXT[dup.status]}. Zvoľte iné, alebo najprv pacienta označte ako ukončeného.`);
-      this.requireStaffForFirst(home);
+      this.requireDoctor(home);
       const { last_seq: seq } = this.db.prepare(`INSERT INTO day_counters (day, last_seq) VALUES (?, 1)
         ON CONFLICT(day) DO UPDATE SET last_seq = last_seq + 1 RETURNING last_seq`).get(day);
       const now = clock.nowIso();
@@ -1004,6 +1000,7 @@ class Store extends EventEmitter {
    */
   call(ticketId, roomId, userId, note, { byDoctor = false } = {}) {
     const room = this.requireRoom(roomId);
+    this.requireDoctor(room.id, { action: 'call' });
     const cleanNote = note ? str(String(note), 200, 'Poznámka', { allowEmpty: true }) : null;
     const r = tx(this.db, () => {
       const row = this.getTicketRow(ticketId);
@@ -1028,6 +1025,7 @@ class Store extends EventEmitter {
   callNext(roomId, userId, stage = 'nurse') {
     const room = this.requireRoom(roomId);
     if (!['nurse', 'doctor'].includes(stage)) throw bad('Neznámy krok vyvolania.');
+    this.requireDoctor(room.id, { action: 'call' });
     const r = tx(this.db, () => {
       const row = stage === 'doctor'
         ? this.db.prepare(`SELECT id FROM tickets WHERE day = ? AND status = 'waiting' AND stage = 'doctor' AND (home_room_id = ? OR home_room_id IS NULL)
@@ -1060,6 +1058,7 @@ class Store extends EventEmitter {
         if (row.stage === 'final') throw conflict(`Číslo ${row.code} už bolo u lekára a je u sestry na ukončenie.`);
         throw conflict(`Číslo ${row.code} nie je u sestry (stav „${STATUS_TEXT[row.status]}“) – k lekárovi ho pošlete po vyvolaní.`);
       }
+      if (direct) this.requireDoctor(row.room_id, { action: 'call' });
       const now = clock.nowIso();
       if (direct) {
         this.db.prepare("UPDATE tickets SET stage = 'doctor', to_doctor_at = ?, called_at = ?, home_room_id = COALESCE(room_id, home_room_id), version = version + 1 WHERE id = ?")

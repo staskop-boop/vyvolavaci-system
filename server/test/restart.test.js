@@ -34,7 +34,7 @@ test('po tvrdom reštarte servera ostanú čísla, stavy, vyvolania, heslo aj na
   assert.equal((await staff.post('/api/setup', { setupCode: code, password: 'Restart-heslo-123' })).status, 200);
   await staff.post('/api/auth/login', { password: 'Restart-heslo-123' });
   const rooms = (await staff.get('/api/admin/rooms')).data.rooms;
-  await staff.post(`/api/staff/rooms/${rooms[0].id}/doctor`, { name: 'MUDr. Test' });   // bez personálu sa pacient nepridá
+  for (const r of rooms) await staff.post(`/api/staff/rooms/${r.id}/doctor`, { name: 'MUDr. Test' });   // bez personálu sa pacient nepridá
   const kiosk = h.client(base);
   const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
   for (const id of ids) await kiosk.post('/api/kiosk/tickets', { requestId: id });
