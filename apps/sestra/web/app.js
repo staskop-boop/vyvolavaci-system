@@ -1681,10 +1681,11 @@
     const today = (S.staff && S.staff.day) || isoDay(new Date());
     const d0 = new Date(today + 'T12:00:00'); d0.setDate(d0.getDate() - 59);
     const from = isoDay(d0) < '2026-11-23' ? '2026-11-23' : isoDay(d0);
-    let a, services, stats, report, teams, bot, dz;
+    let a, services, stats, report, teams, bot, dz, ul;
     try {
-      [a, services, stats, teams, bot, dz] = await Promise.all([api('/api/admin/agents'), api('/api/admin/services').then((r) => r.services),
-        api(`/api/admin/stats?from=${from}&to=${today}&groupBy=type`), api('/api/admin/agents/teams'), api('/api/admin/agents/teams-bot'), api('/api/admin/agents/dozor')]);
+      [a, services, stats, teams, bot, dz, ul] = await Promise.all([api('/api/admin/agents'), api('/api/admin/services').then((r) => r.services),
+        api(`/api/admin/stats?from=${from}&to=${today}&groupBy=type`), api('/api/admin/agents/teams'), api('/api/admin/agents/teams-bot'), api('/api/admin/agents/dozor'),
+        api('/api/admin/agents/ulohy').catch(() => ({ ulohy: [] }))]);
       report = reportId && reportId !== (a.latest && a.latest.id) ? (await api(`/api/admin/agents/reports/${reportId}`)).report : a.latest;
     } catch (e) { handleError(e); $view.innerHTML = `<div class="alert alert-danger"><div class="grow">${esc(e.message)}</div></div>`; return; }
     if (S.view !== 'agents') return;
@@ -1770,7 +1771,7 @@
       </section>
       <section class="card stack" id="sec-teams-bot"><h2>Otázky agentom v Teams</h2>
         <p class="hint">V kanáli napíšete <b>@Agenti</b> a otázku (napr. „Ktorá služba najviac prekračuje plán?“) a hlavný agent odpovie. Odpovedá jazykový model Claude
-          (Anthropic) – dostane len súhrnné čísla o službách a posledné vyhodnotenie, nič o konkrétnych pacientoch. Agent nič nemení, návrhy potvrdzujete tu.
+          (Anthropic) – dostane len súhrnné čísla o službách a posledné vyhodnotenie, nič o konkrétnych pacientoch. Rozhodnutia, ktoré mu napíšete, zrealizuje (pozri nižšie).
           Nastavenie: v Teams pri tíme ⋯ → Spravovať tím → Aplikácie → <b>Vytvoriť odchádzajúci webhook</b> (názov Agenti, adresa
           <code>https://vyvolavaci.adna.sk/api/teams/agenti</code>) – bezpečnostný token, ktorý Teams ukáže, vložte sem. Kľúč Anthropic vytvoríte na console.anthropic.com → API Keys.</p>
         <p>${bot.token ? '<b>✓ Token z Teams uložený</b>' : '<span class="hint">Token z Teams chýba</span>'} · ${bot.apiKey ? `<b>✓ Kľúč Anthropic uložený</b>${bot.apiKeyEnd ? ` <span class="hint">(…${esc(bot.apiKeyEnd)})</span>` : ''}` : '<span class="hint">Kľúč Anthropic chýba</span>'}
@@ -1780,6 +1781,21 @@
           <input type="password" id="bot-key" placeholder="${bot.apiKey ? 'nový kľúč (prázdne = bez zmeny)' : 'kľúč Anthropic sk-ant-…'}" autocomplete="off" style="flex:1;min-width:220px">
           <button class="btn btn-primary" type="submit">Uložiť</button>
           ${bot.token || bot.apiKey ? '<button class="btn btn-danger" type="button" id="btn-bot-off">Vypnúť</button>' : ''}</form>
+      </section>
+      <section class="card stack" id="sec-ulohy"><h2>Rozhodnutia z Teams → úlohy</h2>
+        <p class="hint">Keď v Teams napíšete <b>@Agenti</b> rozhodnutie alebo pokyn (napr. „Zmeň AVF na 40 minút“, „Rozhodli sme: v Sestre zvýrazniť pacienta, ktorý čaká nad 30 minút“
+          alebo „áno“ na návrh agenta), agent ho zrealizuje: zmenu plánovaného času služby urobí hneď, ostatné zapíše ako úlohu do GitHubu
+          (<code>${esc(bot.githubRepo || '')}</code>). Úlohu naprogramuje Claude Code, po zelených testoch sa sama zlúči a nasadí a agent to ohlási v kanáli.
+          Repozitár je verejný – do úlohy nejdú mená ani nič o pacientoch.
+          GitHub token: github.com → Settings → Developer settings → Fine-grained tokens → Generate, prístup len k repozitáru, oprávnenie <b>Issues: Read and write</b>.</p>
+        <p>${bot.githubToken ? '<b>✓ GitHub token uložený</b>' : '<span class="hint">⚠ GitHub token chýba – úlohy sa zapíšu len tu a do GitHubu pôjdu po jeho vložení.</span>'}</p>
+        <form class="row" id="f-github"><input type="password" id="gh-token" placeholder="${bot.githubToken ? 'nový token (prázdne = bez zmeny)' : 'github_pat_…'}" autocomplete="off" style="flex:1;min-width:260px">
+          <button class="btn btn-primary" type="submit">Uložiť token</button>
+          ${bot.githubToken ? '<button class="btn btn-danger" type="button" id="btn-gh-off">Vymazať</button>' : ''}</form>
+        ${ul.ulohy.length ? `<div class="stats-scroll"><table class="stats-table"><thead><tr><th>Kedy</th><th>Rozhodnutie</th><th>Kto</th><th>Stav</th></tr></thead><tbody>
+          ${ul.ulohy.map((u) => `<tr><td>${esc(fmtDateTime(u.kedy))}</td><td>${u.url ? `<a href="${esc(u.url)}" target="_blank" rel="noopener">#${u.issue}</a> ` : ''}${esc(u.nazov)}</td>
+            <td>${esc(u.kto || '')}</td><td>${u.stav === 'nevyslo' ? '⚠ ' : u.stav === 'nasadena' ? '✓ ' : ''}${esc(u.stavText)}${u.poznamka ? `<div class="hint">${esc(u.poznamka)}</div>` : ''}</td></tr>`).join('')}
+          </tbody></table></div>` : '<p class="hint">Zatiaľ žiadne rozhodnutia z Teams.</p>'}
       </section>
       <section class="card stack"><h2>Agenti</h2>
         <ul class="agent-list">${a.agents.map((x, i) => `<li><b>${esc(x.name)}</b>${i ? ' <span class="hint">· podlieha hlavnému agentovi</span>' : ' <span class="badge">hlavný</span>'}<div class="hint">${esc(x.role)}</div></li>`).join('')}</ul>
@@ -1847,6 +1863,18 @@
       if (val('bot-key')) b.apiKey = val('bot-key');
       if (!Object.keys(b).length) { toast('Vložte token z Teams alebo kľúč Anthropic.', 'error'); return; }
       const r = await act(() => api('/api/admin/agents/teams-bot', { method: 'PUT', body: b }), 'Uložené. Vyskúšajte v Teams napísať @Agenti a otázku.');
+      if (r) renderAgents(report && report.id);
+    };
+    document.getElementById('f-github').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!val('gh-token')) { toast('Vložte GitHub token.', 'error'); return; }
+      const r = await act(() => api('/api/admin/agents/teams-bot', { method: 'PUT', body: { githubToken: val('gh-token') } }), 'GitHub token uložený. Rozhodnutia z Teams pôjdu ako úlohy.');
+      if (r) renderAgents(report && report.id);
+    };
+    const ghoff = document.getElementById('btn-gh-off');
+    if (ghoff) ghoff.onclick = async () => {
+      if (!(await confirmDialog('Vymazať GitHub token?', 'Rozhodnutia z Teams sa budú zapisovať len tu, do GitHubu ani na nasadenie nepôjdu.', 'Vymazať', true))) return;
+      const r = await act(() => api('/api/admin/agents/teams-bot', { method: 'PUT', body: { githubToken: '' } }), 'GitHub token vymazaný.');
       if (r) renderAgents(report && report.id);
     };
     const boff = document.getElementById('btn-bot-off');
