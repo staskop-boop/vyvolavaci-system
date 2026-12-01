@@ -1301,13 +1301,14 @@ class Store extends EventEmitter {
     const callDelay = (r) => Math.round((Date.parse(r.at) - Math.max(Date.parse(r.planned_at), Date.parse(r.created_at) || 0)) / 60000);
     const s = this.getSettings();
     const day = clock.today();
-    const evs = this.db.prepare(`SELECT e.id, e.type, e.at, e.ticket_id, e.room_id, e.stage, e.nurse, e.doctor, t.code, t.status, r.name AS room_name FROM ticket_events e
+    const evs = this.db.prepare(`SELECT e.id, e.type, e.at, e.ticket_id, e.room_id, e.stage, e.nurse, e.doctor, t.code, t.status, t.stage AS cur_stage, t.room_id AS cur_room, r.name AS room_name FROM ticket_events e
       JOIN tickets t ON t.id = e.ticket_id LEFT JOIN rooms r ON r.id = e.room_id
       WHERE t.day = ? AND e.type IN ('call','recall','requeue','display_cleared') ORDER BY e.id DESC LIMIT 300`).all(day);
     const cancelled = new Set();
     const seen = new Set();
     const list = [];
     const roomCurrent = {};   // v3: posledné vyvolané číslo každej ambulancie („Práve vyšetrujeme“)
+    const roomDoctor = {};    // 2026-12-01: posledný pacient, ktorý je v ambulancii práve u lekára
     for (const e of evs) {
       if (e.type === 'display_cleared') break; // všetko staršie je zrušené
       if (e.type === 'requeue') { cancelled.add(e.ticket_id); continue; }
@@ -1315,6 +1316,11 @@ class Store extends EventEmitter {
       seen.add(e.ticket_id);
       // po „ukončený“ (alebo „neprišiel“) ambulancia nikoho nevyšetruje – staré číslo z „Práve vyšetrujeme“ zmizne
       if (e.room_id != null && !(e.room_id in roomCurrent)) roomCurrent[e.room_id] = e.status === 'called' ? { code: e.code, at: e.at, ticketId: e.ticket_id } : null;
+      // 2026-12-01 (Pali): keď sestra pošle práve vyvolaného pacienta von čakať na lekára (alebo ho ukončí), kým lekár ešte vyšetruje
+      // iného, ostane na TV číslo pacienta u lekára – predtým zmizlo a pri lekárovi sa neukazovalo nič
+      if (e.room_id != null && !(e.room_id in roomDoctor) && e.status === 'called' && e.cur_room === e.room_id && ['doctor', 'final'].includes(e.cur_stage)) {
+        roomDoctor[e.room_id] = { code: e.code, at: e.at, ticketId: e.ticket_id };
+      }
       if (list.length <= s.recentCount) list.push({ callId: e.id, code: e.code, roomId: e.room_id, roomName: e.room_name, ...this.callPerson(e.room_id, e), at: e.at, repeat: e.type === 'recall' });
     }
     // v2: čísla na rade (len číslo a plánovaný čas – žiadne osobné údaje) a aktuálny sklz ambulancie
@@ -1333,14 +1339,15 @@ class Store extends EventEmitter {
       const lr = this.db.prepare(`SELECT e.at, t.planned_at, t.created_at FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
         WHERE t.day = ? AND e.type = 'call' AND COALESCE(e.stage, 'nurse') = 'nurse' AND e.room_id = ? AND t.planned_at IS NOT NULL AND t.stats_off IS NULL ORDER BY e.id DESC LIMIT 1`).get(day, r.id);
       const rd = (s.roomDelays || {})[r.id];
+      const cur = roomCurrent[r.id] || roomDoctor[r.id] || null;
       return { id: r.id, name: r.name, doctorName: this.doctorsToday()[r.id] || null, nurseName: this.nursesToday()[r.id] || null, direction: r.direction,
         doctorQueue: forDoctor.filter((t) => t.home_room_id === r.id || t.home_room_id == null).map((t) => t.code),
         lastCallDelayMinutes: lr ? callDelay(lr) : null,
         reported: rd ? { minutes: rd.minutes, text: rd.text || '', at: rd.at } : null,
-        current: roomCurrent[r.id] ? roomCurrent[r.id].code : null, calledToday: r.id in roomCurrent,
+        current: cur ? cur.code : null, calledToday: r.id in roomCurrent,
         closedToday: closed.includes(r.id),
         // 2026-11-17: u koho je pacient práve teraz (sestra / lekár) – podľa kroku čísla, aj po „Priamo k lekárovi“
-        currentStage: roomCurrent[r.id] ? stageOf(roomCurrent[r.id].ticketId) : null };
+        currentStage: cur ? stageOf(cur.ticketId) : null };
     });
     return {
       clinicName: s.clinicName, soundEnabled: s.soundEnabled, recentCount: s.recentCount, day,

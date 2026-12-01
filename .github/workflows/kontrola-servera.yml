@@ -12,6 +12,7 @@ jobs:
           curl -fsS -m 20 https://vyvolavaci.adna.sk/api/health; echo
           S=$(curl -fsS -m 20 https://vyvolavaci.adna.sk/api/display/state)
           echo "$S" | jq -c '{rooms: [.rooms[] | {name, current, calledToday}], queue: [.queue[] | {code, plannedAt, arrivedAt}]}'
+          echo "$S" | jq -c '{current: (.current|{code,roomName,at,stage,repeat}), recent: [.recent[]|{code,roomName,at,stage}], rooms: [.rooms[] | {id,name,current,currentStage,calledToday,doctorQueue,doctor:(.doctorName!=null),nurse:(.nurseName!=null)}], dq: .doctorQueueCount}'
           CSS=$(curl -fsS -m 20 https://vyvolavaci.adna.sk/obrazovka/styles.css)
           SESTRA=$(curl -fsS -m 20 https://vyvolavaci.adna.sk/sestra/app.js)
           for f in stasko czetoova kubikova kudela koval roskovicova; do

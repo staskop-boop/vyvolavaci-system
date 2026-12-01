@@ -69,4 +69,35 @@ test('v3: dizajn obrazovky – počasie, číslo v každej ambulancii, nastaveni
     assert.equal(st.rooms.find((r) => r.id === a1.id).current, '6');
     assert.equal(st.rooms.find((r) => r.id === a2.id).current, 'B');
   });
+
+  await t.test('„Práve vyšetrujeme“: číslo u lekára ostáva, keď sestra pošle ďalšieho von čakať na lekára (2026-12-01)', async () => {
+    const [, a2] = (await admin.get('/api/admin/rooms')).data.rooms;
+    const room2 = async () => (await pub.get('/api/display/state')).data.rooms.find((r) => r.id === a2.id);
+    // B je u sestry v amb. 2 → k lekárovi → lekár ho vyvolá
+    let tid = (await admin.get('/api/staff/state')).data.tickets.find((x) => x.code === 'B').id;
+    let r = await admin.post(`/api/staff/tickets/${tid}/to-doctor`, {});
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    r = await admin.post('/api/staff/call-next', { roomId: a2.id, stage: 'doctor' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal((await room2()).current, 'B');
+    // sestra medzitým vyvolá ďalšieho (C) a pošle ho von čakať na lekára
+    r = await admin.post('/api/staff/cards', { cardNo: 'C', plannedTime: '23:00', roomId: a2.id });
+    assert.equal(r.status, 201, JSON.stringify(r.data));
+    await admin.post('/api/staff/call-next', { roomId: a2.id });
+    let rm = await room2();
+    assert.equal(rm.current, 'C'); assert.equal(rm.currentStage, 'nurse');
+    const cid = (await admin.get('/api/staff/state')).data.tickets.find((x) => x.code === 'C').id;
+    await admin.post(`/api/staff/tickets/${cid}/to-doctor`, {});
+    rm = await room2();
+    assert.equal(rm.current, 'B', 'u lekára je stále B – číslo nesmie zmiznúť');
+    assert.equal(rm.currentStage, 'doctor');
+    assert.deepEqual(rm.doctorQueue, ['C']);
+    // lekár B ukončí → ambulancia nikoho nevyšetruje, číslo zmizne
+    await admin.post(`/api/staff/tickets/${tid}/to-final`, {});
+    r = await admin.post(`/api/staff/tickets/${tid}/done`, {});
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    rm = await room2();
+    assert.equal(rm.current, null);
+    assert.equal(rm.calledToday, true);
+  });
 });
