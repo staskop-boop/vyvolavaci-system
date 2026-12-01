@@ -64,6 +64,18 @@ test('prihlásení: lekár a sestra v Sestre áno, Prehľad v mobile nie', async
   a.ws.close(); c.ws.close(); d.ws.close();
 });
 
+test('počítač ambulancie: konto (napr. admin) sa ukáže pri ambulancii, ktorú má Sestra vybranú', async () => {
+  const a = wsOpen(admin.cookie);
+  await a.opened;
+  await a.waitFor((x) => x.type === 'staff.state' && x.state.online.some((o) => o.kind === 'admin' && o.roomId == null));
+  a.ws.send(JSON.stringify({ type: 'room', roomId: rooms[0].id }));
+  const m = await a.waitFor((x) => x.type === 'staff.state' && x.state.online.some((o) => o.kind === 'admin' && o.roomId === rooms[0].id));
+  assert.equal(m.state.doctors[rooms[0].id], 'MUDr. Ján Kúdela', 'lekár zadaný pri tej istej ambulancii');
+  a.ws.send(JSON.stringify({ type: 'room', roomId: 99999 }));   // neexistujúca ambulancia sa ignoruje
+  await a.waitFor((x) => x.type === 'staff.state' && x.state.online.some((o) => o.kind === 'admin' && o.roomId == null));
+  a.ws.close();
+});
+
 test('odpracované dni: zadanie pri ambulancii, prihlásenie a pacienti; len správca', async () => {
   // starší deň (24. 11.) – sestra mala pacienta, lekár bol zadaný; deň pred ostrým štartom sa neráta
   const ins = s.store.db.prepare("INSERT INTO tickets (day, seq, code, status, created_at, room_id) VALUES (?, ?, ?, 'done', ?, ?)");

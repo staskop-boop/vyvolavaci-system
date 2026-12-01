@@ -338,12 +338,14 @@
     $view.innerHTML = '<div class="center-msg">Načítava sa zoznam…</div>';
     S.socket = connect('staff', {
       onStatus: setConn,
+      onOpen: () => { S.sentRoom = undefined; reportRoom(); },
       onUnauthorized: () => { toast('Prihlásenie vypršalo. Prihláste sa znova.', 'error'); showLogin(); },
       onMessage: (m) => {
         if (m.type === 'staff.state') {
           const first = !S.staff;
           S.staff = m.state;
           pickRoom();
+          reportRoom();
           if (S.view === 'queue') renderQueue();
           else if (first) go(S.view);
           else liveStatsSoon();
@@ -353,6 +355,11 @@
     go(S.view);
   }
 
+  /** 2026-12-01 (Pali): serveru povieme, pri ktorej ambulancii je tento počítač – v „Kto je prihlásený“ sa ukáže pri nej. */
+  function reportRoom() {
+    if (!S.socket || !S.socket.send || S.roomId == null || S.sentRoom === S.roomId) return;
+    if (S.socket.send({ type: 'room', roomId: S.roomId })) S.sentRoom = S.roomId;
+  }
   function go(view) {
     S.view = view;
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
@@ -705,7 +712,7 @@
     window.scrollTo(0, scroll);
 
     const sel = document.getElementById('room');
-    if (sel) sel.onchange = () => { S.roomId = Number(sel.value); renderQueue(); };
+    if (sel) sel.onchange = () => { S.roomId = Number(sel.value); reportRoom(); renderQueue(); };
     const defBox = document.getElementById('room-def');
     if (defBox) defBox.onchange = () => { lsSet(LS_ROOM, defBox.checked ? String(S.roomId) : null); renderQueue(); };
     document.getElementById('btn-card').onclick = () => addCard();
@@ -1365,7 +1372,7 @@
       ${k(wd.length, 'čaká na lekára', oldest(wd, (t) => t.toDoctorAt))}
       ${k(c.filter((t) => t.stage === 'doctor').length, 'u lekára')}
       ${k(c.filter((t) => t.stage === 'final').length, 'u sestry na ukončení')}
-      ${k(ts.filter((t) => t.status === 'done').length, 'ukončených dnes')}</div>${liveRooms(w, c)}${liveOnline()}</section>`;
+      ${k(ts.filter((t) => t.status === 'done').length, 'ukončených dnes')}</div>${liveRooms(w, c, ts)}${liveOnline()}</section>`;
   }
   /** 2026-12-01 (Pali): kto je práve prihlásený na ktorej ambulancii – sestry aj lekári (Prehľad v mobile sa nepočíta). */
   function liveOnline() {
@@ -1377,14 +1384,26 @@
     if (rest.length) groups.push({ name: 'Bez ambulancie', list: rest });
     const who = (o) => `<span class="online-person"><span class="on-mark" aria-hidden="true">●</span> <b>${esc(o.kind === 'room' ? 'Konto ' + o.name : o.kind === 'admin' ? 'Správca (' + o.name + ')' : o.name)}</b>
       <span class="hint">${esc(KIND[o.kind] || '')}${/mobil/i.test(o.device) ? ' · v mobile' : ''} · od ${fmtTime(o.since)}</span></span>`;
-    return `<h3 class="online-title" id="prihlaseni">Kto je prihlásený</h3><div class="stats-scroll"><table class="stats-table"><thead><tr><th>Ambulancia</th><th>Prihlásení teraz</th></tr></thead><tbody>
-      ${groups.map((g) => `<tr><td class="doc">${esc(g.name)}</td><td>${g.list.length ? g.list.map(who).join('') : '<span class="hint">Nikto nie je prihlásený.</span>'}</td></tr>`).join('')}</tbody></table></div>
-      <p class="hint">Prihlásení v aplikácii Sestra práve teraz (počítač v ambulancii alebo mobil). Prehľad v mobile sa nepočíta.</p>`;
+    // lekár a sestra zadaní v ambulancii: prihlásení vlastným kontom, alebo cez počítač ambulancie (iné konto vybrané na tejto ambulancii)
+    const staffOf = (r) => [['doctor', 'lekár', (st.doctors || {})[r.id]], ['nurse', 'sestra', (st.nurses || {})[r.id]]].filter((x) => x[2]).map(([k, l, n]) => {
+      const own = on.some((o) => o.kind === k && o.name === n);
+      const pc = on.find((o) => o.roomId === r.id && !(o.kind === k && o.name === n));
+      return `<span class="online-person">${own || pc ? '<span class="on-mark" aria-hidden="true">●</span>' : '<span class="off-mark" aria-hidden="true">○</span>'} <b>${esc(n)}</b>
+        <span class="hint">${l} · ${own ? 'prihlásený(á) vlastným kontom' : pc ? `pracuje v Sestre (konto ${esc(pc.name)})` : 'zadaný(á), v Sestre nikto neprihlásený'}</span></span>`;
+    }).join('');
+    const assigned = new Set(rooms.flatMap((r) => [(st.doctors || {})[r.id], (st.nurses || {})[r.id]]).filter(Boolean));
+    return `<h3 class="online-title" id="prihlaseni">Kto je prihlásený</h3><div class="stats-scroll"><table class="stats-table"><thead><tr><th>Ambulancia</th><th>Lekár a sestra</th><th>Prihlásené kontá teraz</th></tr></thead><tbody>
+      ${groups.map((g) => { const r = rooms.find((x) => x.name === g.name); const list = g.list.filter((o) => !((o.kind === 'doctor' || o.kind === 'nurse') && assigned.has(o.name) && r));
+        return `<tr><td class="doc">${esc(g.name)}</td><td>${r ? staffOf(r) || '<span class="hint">Lekár a sestra nezadaní.</span>' : ''}</td><td>${list.length ? list.map(who).join('') : g.list.length ? '' : '<span class="hint">Nikto nie je prihlásený.</span>'}</td></tr>`; }).join('')}</tbody></table></div>
+      <p class="hint">● = pracuje v aplikácii Sestra práve teraz – vlastným kontom, alebo na počítači, ktorý má vybranú túto ambulanciu. Prehľad v mobile sa nepočíta.</p>`;
   }
   /** 2026-11-24 (Pali): ktorá ambulancia je práve ako zaplnená a aké má aktuálne meškanie oproti termínom. */
-  function liveRooms(w, c) {
+  function liveRooms(w, c, all = []) {
     const room = (t) => t.roomName || t.homeRoomName || 'Bez ambulancie';
-    const names = [...new Set([...w, ...c].map(room))].sort((a, b) => a.localeCompare(b, 'sk'));
+    // 2026-12-01 (Pali): „tu chýbajú čísla“ – pri ambulancii aj dnešné súčty (pacienti dnes, ukončení, neprítomní)
+    const fin = all.filter((t) => t.status === 'done' || t.status === 'absent');
+    const open = (S.staff && S.staff.rooms || []).filter((r) => r.active && !((S.staff.roomsClosed || []).includes(r.id))).map((r) => r.name);
+    const names = [...new Set([...open, ...[...w, ...c, ...fin].map(room)])].sort((a, b) => a.localeCompare(b, 'sk'));
     if (!names.length) return '';
     const now = Date.now();
     // aktuálne meškanie = ako dlho po termíne (alebo po neskoršom príchode) ešte pacient čaká na vstup k lekárovi
@@ -1396,13 +1415,14 @@
       const ls = [...W, ...C.filter((t) => t.stage !== 'doctor' && t.stage !== 'final')].map(late).filter((x) => x != null);
       const mx = ls.length ? Math.max(...ls) : null;
       const cell = (v) => `<td class="num">${v ? `<b>${v}</b>` : '<span class="hint">0</span>'}</td>`;
+      const F = fin.filter((t) => room(t) === n), dn = F.filter((t) => t.status === 'done').length, ab = F.length - dn;
       return `<tr><td class="doc">${esc(n)} ${n === 'Bez ambulancie' ? '' : ud ? '<span class="badge-busy">obsadená – pacient u lekára</span>' : un || uf ? '<span class="badge-part">pacient u sestry</span>' : '<span class="badge-free">lekár voľný</span>'}</td>
-        ${cell(wn)}${cell(un)}${cell(wd)}${cell(ud)}${cell(uf)}
+        ${cell(wn)}${cell(un)}${cell(wd)}${cell(ud)}${cell(uf)}${cell(dn)}${cell(ab)}<td class="num"><b>${W.length + C.length + F.length}</b></td>
         <td class="num">${mx == null ? '–' : mx > 5 ? `<b class="d-late">mešká ${fmtMin(mx)}</b>` : '<b class="d-ok">v čase</b>'}</td></tr>`;
     };
     return `<div class="stats-scroll" style="margin-top:12px"><table class="stats-table"><thead><tr><th>Ambulancia</th><th class="num">Čaká na sestru</th><th class="num">U sestry</th>
-      <th class="num">Čaká na lekára</th><th class="num">U lekára</th><th class="num">Na ukončení</th><th class="num">Aktuálne meškanie</th></tr></thead><tbody>${names.map(row).join('')}</tbody></table></div>
-      <p class="hint">Aktuálne meškanie = najdlhší čas po termíne, počas ktorého pacient tejto ambulancie ešte čaká na vstup k lekárovi (pri neskorom príchode sa počíta od príchodu).</p>`;
+      <th class="num">Čaká na lekára</th><th class="num">U lekára</th><th class="num">Na ukončení</th><th class="num">Ukončení dnes</th><th class="num">Neprítomní dnes</th><th class="num">Pacienti dnes spolu</th><th class="num">Aktuálne meškanie</th></tr></thead><tbody>${names.map(row).join('')}</tbody></table></div>
+      <p class="hint">Pacienti dnes spolu = čakajúci, práve v ambulancii, ukončení aj neprítomní. Aktuálne meškanie = najdlhší čas po termíne, počas ktorého pacient tejto ambulancie ešte čaká na vstup k lekárovi (pri neskorom príchode sa počíta od príchodu).</p>`;
   }
   let liveTimer = null;
   function liveRefresh() {

@@ -57,7 +57,7 @@
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       try { ws = new WebSocket(proto + '//' + location.host + '/ws?channel=' + channel + (h.device ? '&dev=' + h.device : '')); }
       catch { schedule(); return; }
-      ws.onopen = () => { retry = 0; lastMsg = Date.now(); status('online'); };
+      ws.onopen = () => { retry = 0; lastMsg = Date.now(); status('online'); if (h.onOpen) h.onOpen(); };
       ws.onmessage = (ev) => {
         lastMsg = Date.now();
         let m; try { m = JSON.parse(ev.data); } catch { return; }
@@ -92,6 +92,7 @@
     return {
       stop() { stopped = true; clearInterval(watchdog); clearTimeout(timer); try { ws && ws.close(); } catch {} },
       reconnectNow() { retry = 0; clearTimeout(timer); if (!ws) open(); },
+      send(obj) { if (!ws || ws.readyState !== 1) return false; try { ws.send(JSON.stringify(obj)); return true; } catch { return false; } },
     };
   }
 

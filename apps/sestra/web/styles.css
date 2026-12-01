@@ -555,3 +555,4 @@ tr:has(.off-pill) td.code { color: #6b6b6b; }
 .online-person { display: inline-block; margin: 2px 16px 2px 0; }
 .on-mark { color: var(--ok); }
 .stats-table tr.grp-row th { text-align: left; background: var(--blush); color: var(--red); text-transform: uppercase; letter-spacing: 0.06em; font-size: 13px; }
+.off-mark { color: var(--grey); }

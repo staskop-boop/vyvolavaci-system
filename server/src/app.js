@@ -438,7 +438,16 @@ function createServer(opts = {}) {
       ws.on('pong', () => { ws.alive = true; });
       ws.on('message', (m) => {
         ws.alive = true;
-        try { if (JSON.parse(String(m)).type === 'ping') ws.send('{"type":"pong"}'); } catch {}
+        try {
+          const msg = JSON.parse(String(m));
+          if (msg.type === 'ping') ws.send('{"type":"pong"}');
+          // 2026-12-01 (Pali): Sestra hlási ambulanciu, ktorú má počítač práve vybranú (pre „Kto je prihlásený“)
+          else if (msg.type === 'room' && ws.channel === 'staff') {
+            const rid = Number(msg.roomId);
+            const ok = Number.isInteger(rid) && store.listRooms().some((r) => r.id === rid);
+            if ((ok ? rid : null) !== (ws.roomId ?? null)) { ws.roomId = ok ? rid : null; store.changed('online'); }
+          }
+        } catch {}
       });
       const odpoj = () => { if (clients.delete(ws)) { if (ws.dev) zar.off(ws.dev); if (ws.channel === 'staff') store.changed('online'); } };
       ws.on('close', odpoj);
@@ -455,9 +464,10 @@ function createServer(opts = {}) {
       const u = auth.check(ws.token);
       if (!u || /^Prehľad/i.test(u.device || '')) continue;
       const p = store.personOf(u);
-      const k = `${u.id}|${u.device}`;
+      const roomId = ws.roomId ?? p.roomId;   // ambulancia vybraná na tomto počítači, inak podľa konta / dnešného zadania
+      const k = `${u.id}|${u.device}|${roomId}`;
       const prev = seen.get(k);
-      if (!prev || ws.since < prev.since) seen.set(k, { userId: u.id, username: u.username, kind: p.kind, name: p.name, roomId: p.roomId, device: u.device || 'Sestra', since: ws.since });
+      if (!prev || ws.since < prev.since) seen.set(k, { userId: u.id, username: u.username, kind: p.kind, name: p.name, roomId, device: u.device || 'Sestra', since: ws.since });
     }
     return [...seen.values()].sort((a, b) => a.since.localeCompare(b.since));
   };
