@@ -110,19 +110,27 @@ async function step(name, fn) { await fn(); passed++; console.log('  ✓ ' + nam
       await shot(page, 'prehlad-2-stav.png');
     });
     await step('Kto je prihlásený: lekár prihlásený v Sestre sa ukáže pri ambulancii (2026-12-01)', async () => {
-      assert.match(await page.textContent('#prihlaseni'), /Nikto nie je prihlásený/);
+      assert.match(await page.textContent('#prihlaseni'), /MUDr\. Kováč lekár · v Sestre nikto neprihlásený/);
+      // počítač ambulancie prihlásený kontom admin s vybranou Ambulanciou č. 1 → lekár tam pracuje
+      const pc0 = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+      const ap = await pc0.newPage();
+      await ap.goto(URL_BASE + '/sestra/');
+      await ap.fill('#un', 'admin'); await ap.fill('#pw', PASSWORD); await ap.click('#login-btn');
+      await page.waitForFunction(() => /MUDr\. Kováč lekár · pracuje v Sestre \(konto admin\)/.test(document.querySelector('#prihlaseni')?.innerText || ''), null, { timeout: 8000 });
+      await shot(page, 'prehlad-5a-pocitac-ambulancie.png');
+      await pc0.close();
       const pc = await browser.newContext({ viewport: { width: 1400, height: 900 } });
       const sp = await pc.newPage();
       await sp.goto(URL_BASE + '/sestra/');
       await sp.fill('#un', 'kovac'); await sp.fill('#pw', 'Lekar-heslo-2026');
       await sp.click('#login-btn');
-      await page.waitForFunction(() => /MUDr\. Kováč[\s\S]*lekár/.test(document.querySelector('#prihlaseni')?.innerText || ''), null, { timeout: 8000 });
+      await page.waitForFunction(() => /MUDr\. Kováč lekár · prihlásený\(á\) vlastným kontom/.test(document.querySelector('#prihlaseni')?.innerText || ''), null, { timeout: 8000 });
       assert.match(await page.textContent('.rooms'), /● prihlásený/);
       assert.ok(!/Správca \(admin\)/.test(await page.textContent('#prihlaseni')), 'Prehľad v mobile sa neráta');
       await page.evaluate(() => document.getElementById('prihlaseni').scrollIntoView());
       await shot(page, 'prehlad-5-prihlaseni.png');
       await pc.close();
-      await page.waitForFunction(() => !/MUDr\. Kováč/.test(document.querySelector('#prihlaseni')?.innerText || ''), null, { timeout: 8000 });
+      await page.waitForFunction(() => /MUDr\. Kováč lekár · v Sestre nikto neprihlásený/.test(document.querySelector('#prihlaseni')?.innerText || ''), null, { timeout: 8000 });
     });
     await step('Odpracované dni lekárov a sestier (správca)', async () => {
       await page.waitForFunction(() => /Lekári[\s\S]*MUDr\. Kováč[\s\S]*Sestry[\s\S]*Bc\. Nováková/i.test(document.querySelector('#odpracovane')?.innerText || ''), null, { timeout: 8000 });

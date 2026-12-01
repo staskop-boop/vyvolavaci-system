@@ -338,12 +338,14 @@
     $view.innerHTML = '<div class="center-msg">Načítava sa zoznam…</div>';
     S.socket = connect('staff', {
       onStatus: setConn,
+      onOpen: () => { S.sentRoom = undefined; reportRoom(); },
       onUnauthorized: () => { toast('Prihlásenie vypršalo. Prihláste sa znova.', 'error'); showLogin(); },
       onMessage: (m) => {
         if (m.type === 'staff.state') {
           const first = !S.staff;
           S.staff = m.state;
           pickRoom();
+          reportRoom();
           if (S.view === 'queue') renderQueue();
           else if (first) go(S.view);
           else liveStatsSoon();
@@ -353,6 +355,11 @@
     go(S.view);
   }
 
+  /** 2026-12-01 (Pali): serveru povieme, pri ktorej ambulancii je tento počítač – v „Kto je prihlásený“ sa ukáže pri nej. */
+  function reportRoom() {
+    if (!S.socket || !S.socket.send || S.roomId == null || S.sentRoom === S.roomId) return;
+    if (S.socket.send({ type: 'room', roomId: S.roomId })) S.sentRoom = S.roomId;
+  }
   function go(view) {
     S.view = view;
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
@@ -705,7 +712,7 @@
     window.scrollTo(0, scroll);
 
     const sel = document.getElementById('room');
-    if (sel) sel.onchange = () => { S.roomId = Number(sel.value); renderQueue(); };
+    if (sel) sel.onchange = () => { S.roomId = Number(sel.value); reportRoom(); renderQueue(); };
     const defBox = document.getElementById('room-def');
     if (defBox) defBox.onchange = () => { lsSet(LS_ROOM, defBox.checked ? String(S.roomId) : null); renderQueue(); };
     document.getElementById('btn-card').onclick = () => addCard();
@@ -1377,9 +1384,18 @@
     if (rest.length) groups.push({ name: 'Bez ambulancie', list: rest });
     const who = (o) => `<span class="online-person"><span class="on-mark" aria-hidden="true">●</span> <b>${esc(o.kind === 'room' ? 'Konto ' + o.name : o.kind === 'admin' ? 'Správca (' + o.name + ')' : o.name)}</b>
       <span class="hint">${esc(KIND[o.kind] || '')}${/mobil/i.test(o.device) ? ' · v mobile' : ''} · od ${fmtTime(o.since)}</span></span>`;
-    return `<h3 class="online-title" id="prihlaseni">Kto je prihlásený</h3><div class="stats-scroll"><table class="stats-table"><thead><tr><th>Ambulancia</th><th>Prihlásení teraz</th></tr></thead><tbody>
-      ${groups.map((g) => `<tr><td class="doc">${esc(g.name)}</td><td>${g.list.length ? g.list.map(who).join('') : '<span class="hint">Nikto nie je prihlásený.</span>'}</td></tr>`).join('')}</tbody></table></div>
-      <p class="hint">Prihlásení v aplikácii Sestra práve teraz (počítač v ambulancii alebo mobil). Prehľad v mobile sa nepočíta.</p>`;
+    // lekár a sestra zadaní v ambulancii: prihlásení vlastným kontom, alebo cez počítač ambulancie (iné konto vybrané na tejto ambulancii)
+    const staffOf = (r) => [['doctor', 'lekár', (st.doctors || {})[r.id]], ['nurse', 'sestra', (st.nurses || {})[r.id]]].filter((x) => x[2]).map(([k, l, n]) => {
+      const own = on.some((o) => o.kind === k && o.name === n);
+      const pc = on.find((o) => o.roomId === r.id && !(o.kind === k && o.name === n));
+      return `<span class="online-person">${own || pc ? '<span class="on-mark" aria-hidden="true">●</span>' : '<span class="off-mark" aria-hidden="true">○</span>'} <b>${esc(n)}</b>
+        <span class="hint">${l} · ${own ? 'prihlásený(á) vlastným kontom' : pc ? `pracuje v Sestre (konto ${esc(pc.name)})` : 'zadaný(á), v Sestre nikto neprihlásený'}</span></span>`;
+    }).join('');
+    const assigned = new Set(rooms.flatMap((r) => [(st.doctors || {})[r.id], (st.nurses || {})[r.id]]).filter(Boolean));
+    return `<h3 class="online-title" id="prihlaseni">Kto je prihlásený</h3><div class="stats-scroll"><table class="stats-table"><thead><tr><th>Ambulancia</th><th>Lekár a sestra</th><th>Prihlásené kontá teraz</th></tr></thead><tbody>
+      ${groups.map((g) => { const r = rooms.find((x) => x.name === g.name); const list = g.list.filter((o) => !((o.kind === 'doctor' || o.kind === 'nurse') && assigned.has(o.name) && r));
+        return `<tr><td class="doc">${esc(g.name)}</td><td>${r ? staffOf(r) || '<span class="hint">Lekár a sestra nezadaní.</span>' : ''}</td><td>${list.length ? list.map(who).join('') : g.list.length ? '' : '<span class="hint">Nikto nie je prihlásený.</span>'}</td></tr>`; }).join('')}</tbody></table></div>
+      <p class="hint">● = pracuje v aplikácii Sestra práve teraz – vlastným kontom, alebo na počítači, ktorý má vybranú túto ambulanciu. Prehľad v mobile sa nepočíta.</p>`;
   }
   /** 2026-11-24 (Pali): ktorá ambulancia je práve ako zaplnená a aké má aktuálne meškanie oproti termínom. */
   function liveRooms(w, c) {

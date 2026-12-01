@@ -142,21 +142,36 @@
 
   // ---------- 2026-12-01 (Pali): kto je práve prihlásený na ambulancii (sestry aj lekári) ----------
   const KIND = { doctor: 'lekár', nurse: 'sestra', staff: 'personál', room: 'počítač ambulancie', admin: 'správca' };
-  const onDot = (st, kind, name) => ((st.online || []).some((o) => o.kind === kind && o.name === name)
-    ? ' <span class="on-dot" title="Prihlásený v aplikácii Sestra">● prihlásený</span>' : ' <span class="off-dot">neprihlásený</span>');
+  // prihlásený vlastným kontom, alebo pracuje na počítači, ktorý má vybranú jeho ambulanciu (iné konto, napr. admin / sestra2)
+  const presence = (st, kind, name, roomId) => {
+    const on = st.online || [];
+    if (on.some((o) => o.kind === kind && o.name === name)) return { on: true, text: 'prihlásený(á) vlastným kontom' };
+    const pc = on.find((o) => o.roomId === roomId && !(o.kind === kind && o.name === name));
+    return pc ? { on: true, text: `pracuje v Sestre (konto ${pc.name})` } : { on: false, text: 'v Sestre nikto neprihlásený' };
+  };
+  const onDot = (st, kind, name, roomId) => { const p = presence(st, kind, name, roomId);
+    return p.on ? ` <span class="on-dot" title="${esc(p.text)}">● prihlásený</span>` : ' <span class="off-dot">neprihlásený</span>'; };
   function renderOnline(st) {
     const on = st.online || [];
     const rooms = (st.rooms || []).filter((r) => r.active && !(st.roomsClosed || []).includes(r.id));
     const person = (o) => `<li><span class="on-mark" aria-hidden="true">●</span> <b>${esc(o.kind === 'room' ? 'Konto ' + o.name : o.kind === 'admin' ? 'Správca (' + o.name + ')' : o.name)}</b>
       <span class="hint">${esc(KIND[o.kind] || '')}${/mobil/i.test(o.device) ? ' · v mobile' : ''} · od ${fmtTime(o.since)}</span></li>`;
-    const groups = rooms.map((r) => ({ name: r.name, list: on.filter((o) => o.roomId === r.id) }));
+    const assigned = new Set(rooms.flatMap((r) => [st.doctors?.[r.id], st.nurses?.[r.id]]).filter(Boolean));
+    const staffOf = (r) => [['doctor', 'lekár', st.doctors?.[r.id]], ['nurse', 'sestra', st.nurses?.[r.id]]].filter((x) => x[2]).map(([k, l, n]) => {
+      const p = presence(st, k, n, r.id);
+      return `<li><span class="${p.on ? 'on-mark' : 'off-dot'}" aria-hidden="true">${p.on ? '●' : '○'}</span> <b>${esc(n)}</b> <span class="hint">${l} · ${esc(p.text)}</span></li>`;
+    }).join('');
+    const groups = rooms.map((r) => ({ name: r.name, room: r, list: on.filter((o) => o.roomId === r.id && !((o.kind === 'doctor' || o.kind === 'nurse') && assigned.has(o.name))) }));
     const rest = on.filter((o) => !rooms.some((r) => r.id === o.roomId));
     if (rest.length) groups.push({ name: 'Bez ambulancie', list: rest });
-    const people = on.filter((o) => ['doctor', 'nurse', 'staff'].includes(o.kind)).length;
+    // počet ľudí, ktorí práve pracujú: zadaní lekári/sestry s ● + iné osobné kontá prihlásené mimo zadania
+    const people = rooms.reduce((n, r) => n + [['doctor', st.doctors?.[r.id]], ['nurse', st.nurses?.[r.id]]].filter(([k, x]) => x && presence(st, k, x, r.id).on).length, 0)
+      + on.filter((o) => ['doctor', 'nurse', 'staff'].includes(o.kind) && !assigned.has(o.name)).length;
     return `<section class="card" id="prihlaseni"><h2>Kto je prihlásený <span class="count">${people}</span></h2>
-      <p class="hint">Prihlásení v aplikácii Sestra práve teraz (počítač v ambulancii alebo mobil). Prehľad v mobile sa nepočíta.</p>
-      <div class="online">${groups.map((g) => `<div class="online-room"><h3>${esc(g.name)}</h3>
-        ${g.list.length ? `<ul>${g.list.map(person).join('')}</ul>` : '<p class="hint">Nikto nie je prihlásený.</p>'}</div>`).join('')}</div></section>`;
+      <p class="hint">● = pracuje v aplikácii Sestra práve teraz – vlastným kontom, alebo na počítači, ktorý má vybranú túto ambulanciu. Prehľad v mobile sa nepočíta.</p>
+      <div class="online">${groups.map((g) => { const sv = g.room ? staffOf(g.room) : '';
+        return `<div class="online-room"><h3>${esc(g.name)}</h3>
+        ${sv || g.list.length ? `<ul>${sv}${g.list.map(person).join('')}</ul>` : '<p class="hint">Nikto nie je prihlásený.</p>'}</div>`; }).join('')}</div></section>`;
   }
   function renderRooms(st, w, c) {
     const rooms = (st.rooms || []).filter((r) => r.active);
@@ -177,7 +192,7 @@
         : atDoc.length ? '<span class="pill pill-red">Pacient u lekára</span>'
         : atNurse.length || atFinal.length ? '<span class="pill pill-blush">Pacient u sestry</span>' : '<span class="pill pill-ok">Voľná</span>';
       const who = (list, label) => list.map((t) => `<li>Pacient č. <b class="code">${esc(t.code)}</b> – ${label} <span class="hint">od ${fmtTime(t.calledAt)} (${fmtMin(minsSince(t.calledAt))})</span></li>`).join('');
-      const people = [st.doctors?.[r.id] && `Lekár: <b>${esc(st.doctors[r.id])}</b>${onDot(st, 'doctor', st.doctors[r.id])}`, st.nurses?.[r.id] && `Sestra: <b>${esc(st.nurses[r.id])}</b>${onDot(st, 'nurse', st.nurses[r.id])}`].filter(Boolean).join(' · ');
+      const people = [st.doctors?.[r.id] && `Lekár: <b>${esc(st.doctors[r.id])}</b>${onDot(st, 'doctor', st.doctors[r.id], r.id)}`, st.nurses?.[r.id] && `Sestra: <b>${esc(st.nurses[r.id])}</b>${onDot(st, 'nurse', st.nurses[r.id], r.id)}`].filter(Boolean).join(' · ');
       // koľko pacientov dnes lekár tejto ambulancie vyšetril (správca: podľa lekára, inak podľa ambulancie)
       const dn = st.doctors?.[r.id];
       const dRow = S.docToday && dn ? (S.docToday.doctors || []).find((x) => x.doctor === dn) : null;
