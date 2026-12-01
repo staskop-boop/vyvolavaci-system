@@ -28,7 +28,8 @@ jobs:
             | curl -fsS -m 30 -c c.txt -H 'Content-Type: application/json' -d @- "$ADNA_URL/api/auth/login" -o /dev/null
           curl -fsS -m 120 -b c.txt "$ADNA_URL/api/admin/backup" -o "$RUNNER_TEMP/adna.db"
           echo "Kópia databázy: $(stat -c %s "$RUNNER_TEMP/adna.db") B"
-          echo "ADNA_COOKIE=adna_session=$(awk '$6=="adna_session"{print $7}' c.txt)" >> "$GITHUB_ENV"
+          T=$(awk '$6=="adna_session"{print $7}' c.txt); echo "::add-mask::$T"
+          echo "ADNA_COOKIE=adna_session=$T" >> "$GITHUB_ENV"
       - name: Nezávislý prepočet a porovnanie
         run: node --disable-warning=ExperimentalWarning server/scripts/kontrola-statistik.js "$RUNNER_TEMP/adna.db"
       - name: Tlačidlá obdobia v Štatistikách (prehliadač)

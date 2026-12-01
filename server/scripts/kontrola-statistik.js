@@ -54,13 +54,15 @@ function visits(from, to) {
     const nurseEv = [...es].reverse().find((e) => e.nurse && ((e.type === 'call' || e.type === 'recall') && e.stage === 'nurse' || e.type === 'to_doctor'));
     const toDoctor = [...es].reverse().find((e) => e.type === 'to_doctor' || e.type === 'to_nurse');
     const sent = toDoctor && toDoctor.type === 'to_doctor' ? toDoctor.at : null;
+    let final = null;
+    for (const e of es) { if (e.type === 'to_final') final = e.at; else if (e.type === 'final_back' || (e.type === 'call' && e.stage === 'doctor')) final = null; }
     out.push({ t, es, two, nurseCall, doctorStart, direct: !!direct, auto: !!auto, autoStage: auto?.stage, room: lastRoomEv?.room || null,
-      doctor: docEv?.doctor || null, nurse: nurseEv?.nurse || null, sent });
+      doctor: docEv?.doctor || null, nurse: nurseEv?.nurse || null, sent, final });
   }
   return out;
 }
 function summarize(vs) {
-  const s = { patients: 0, done: 0, absent: 0, open: 0, statsOff: 0, planned: 0, noPlan: 0, waits: [], delays: [], onTime: 0, late15: 0, exams: [], forgot: 0, nurseOnly: 0 };
+  const s = { patients: 0, done: 0, absent: 0, open: 0, statsOff: 0, planned: 0, noPlan: 0, waits: [], delays: [], onTime: 0, late15: 0, exams: [], forgot: 0, nurseOnly: 0, nurseT: [], docW: [], docT: [] };
   for (const v of vs) {
     if (v.noCall) continue;
     const t = v.t;
@@ -74,10 +76,18 @@ function summarize(vs) {
     const w = minutes(start, t.created_at); if (w >= 0) s.waits.push(w);
     if (t.planned_at) { const d = (Date.parse(start) - Math.max(Date.parse(t.planned_at), Date.parse(t.created_at))) / 60000; s.delays.push(d); if (d <= 5) s.onTime++; if (d > 15) s.late15++; }
     if (t.status === 'done' && t.finished_at && !v.auto) { const x = minutes(t.finished_at, start); if (x >= 0 && x < 480) s.exams.push(x); }
+    const fin = t.status === 'done' && !v.auto ? t.finished_at : null;
+    const okm = (x) => x >= 0 && x < 480;
+    if (v.two && v.nurseCall && (v.sent || fin)) { const x = minutes(v.sent || fin, v.nurseCall); if (okm(x)) s.nurseT.push(x); }
+    if (v.two && v.doctorStart) {
+      const w = v.direct ? 0 : v.sent ? minutes(v.doctorStart, v.sent) : null; if (w != null && okm(w)) s.docW.push(w);
+      const end = v.final || fin; if (end) { const x = minutes(end, v.doctorStart); if (okm(x)) s.docT.push(x); }
+    }
   }
   const avg = (a) => (a.length ? Math.round(a.reduce((p, c) => p + c, 0) / a.length) : null);
   return { patients: s.patients, done: s.done, absent: s.absent, open: s.open, statsOff: s.statsOff, planned: s.planned, noPlan: s.noPlan,
-    avgWait: avg(s.waits), avgDelay: avg(s.delays.map((d) => Math.max(0, d))), onTime: s.onTime, late15: s.late15, avgExam: avg(s.exams), forgot: s.forgot, nurseOnly: s.nurseOnly };
+    avgWait: avg(s.waits), avgDelay: avg(s.delays.map((d) => Math.max(0, d))), onTime: s.onTime, late15: s.late15, avgExam: avg(s.exams), forgot: s.forgot, nurseOnly: s.nurseOnly,
+    avgNurse: avg(s.nurseT), avgDoctorWait: avg(s.docW), avgDoctor: avg(s.docT) };
 }
 
 (async () => {
@@ -115,13 +125,13 @@ function summarize(vs) {
   if (!BASE) { console.log('\n(ADNA_URL nie je zadané – porovnanie so serverom sa preskočí)'); return finish(); }
 
   // ---------- 3. server vs. nezávislý výpočet ----------
-  console.log('\n== Server vs. nezávislý výpočet (ambulancie, celkovo) ==');
+  console.log('\n== Server vs. nezávislý výpočet (ambulancie spolu a každá ambulancia) ==');
   const cmp = (label, srv, mine, keys) => {
     const diff = keys.filter((k) => !(srv[k] === mine[k] || (srv[k] == null && mine[k] == null) || (typeof srv[k] === 'number' && typeof mine[k] === 'number' && Math.abs(srv[k] - mine[k]) <= 1)));
     if (diff.length) bad(`${label}: ` + diff.map((k) => `${k} server ${srv[k]} / prepočet ${mine[k]}`).join('; '));
     return !diff.length;
   };
-  const KEYS = ['patients', 'done', 'absent', 'open', 'statsOff', 'planned', 'avgWait', 'avgDelay', 'onTime', 'late15', 'avgExam', 'forgot'];
+  const KEYS = ['patients', 'done', 'absent', 'open', 'statsOff', 'planned', 'avgWait', 'avgDelay', 'onTime', 'late15', 'avgExam', 'forgot', 'avgNurse', 'avgDoctorWait', 'avgDoctor'];
   const ranges = [...days.map((d) => [d, d]), [START, today]];
   const roomBy = new Map();
   let okDays = 0;
@@ -130,10 +140,14 @@ function summarize(vs) {
     roomBy.set(f + '|' + t, r);
     const mine = summarize(visits(f, t));
     const srv = { ...r.total, noPlan: r.total.patients - r.total.statsOff - r.total.planned };
-    if (cmp(f === t ? f : `${f}–${t}`, srv, mine, KEYS)) okDays++;
+    let okAll = cmp(f === t ? f : `${f}–${t}`, srv, mine, KEYS);
+    const byRoom = new Map();
+    for (const v of visits(f, t)) { if (v.noCall) continue; const k = v.room || 'Neznáma ambulancia'; if (!byRoom.has(k)) byRoom.set(k, []); byRoom.get(k).push(v); }
+    for (const d of r.doctors) okAll = cmp(`${f === t ? f : `${f}–${t}`} ${d.doctor}`, { ...d, noPlan: 0 }, summarize(byRoom.get(d.doctor) || []), KEYS) && okAll;
+    if (okAll) okDays++;
     if (srv.noPlan < 0) bad(`${f}–${t}: záporné „Bez termínu“`);
   }
-  okDays === ranges.length ? good(`všetky dni aj celé obdobie sedia (${ranges.length} porovnaní: počty, čakanie, meškanie, načas, návšteva, zabudnuté)`) : info(`sedí ${okDays} z ${ranges.length}`);
+  okDays === ranges.length ? good(`všetky dni aj celé obdobie sedia (${ranges.length} porovnaní: počty, čakanie, meškanie, načas, u sestry, čakanie na lekára, u lekára, celá návšteva, zabudnuté)`) : info(`sedí ${okDays} z ${ranges.length}`);
 
   // ---------- 4. súlad medzi pohľadmi ----------
   console.log('\n== Súlad medzi pohľadmi ==');
