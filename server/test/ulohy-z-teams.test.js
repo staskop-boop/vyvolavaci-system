@@ -19,11 +19,13 @@ const nastroj = (name, input) => ({ stop_reason: 'tool_use', content: [{ type: '
 const text = (t) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: t }] });
 
 const teamsPosts = [];
+let issueStav = { state: 'open', labels: [{ name: 'uloha-z-teams' }] };
 // falošný GitHub OIDC: vlastný kľúč, server si ho stiahne ako JWKS
 const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
 const fetchImpl = async (url, o = {}) => {
   if (url === 'https://token.actions.githubusercontent.com/.well-known/jwks') return { ok: true, status: 200, json: async () => ({ keys: [jwk] }) };
+  if (url.startsWith('https://api.github.com/repos/staskop-boop/vyvolavaci-system/issues/')) { assert.ok(!o.headers.Authorization, 'bez tokenu'); return { ok: true, status: 200, json: async () => issueStav }; }
   teamsPosts.push(JSON.parse(o.body));
   return { ok: true, status: 202 };
 };
@@ -90,7 +92,7 @@ test('Workflow sa preukazuje len platným tokenom GitHub Actions z main', async 
 test('Úloha z Teams: zapísaná → vyzdvihnutá workflowom → zlúčená → nasadená (ohlásené v Teams)', async () => {
   plan = [nastroj('zapis_ulohu', { nazov: 'Sestra: zvýrazniť dlhé čakanie', popis: 'V zozname Sestry zvýrazniť pacienta, ktorý čaká nad 30 minút.' }), text('Zapísané.')];
   await teams('Rozhodli sme: zvýrazniť v Sestre pacienta čakajúceho nad 30 min.');
-  assert.match(vysledokNastroja(calls[calls.length - 1]).poznamka, /do ~10 minút/);
+  assert.match(vysledokNastroja(calls[calls.length - 1]).poznamka, /do hodiny/);
   let u = (await admin.get('/api/admin/agents/ulohy')).data.ulohy[0];
   assert.equal(u.stav, 'caka'); assert.equal(u.kto, 'Pali Testovací');
   const r = await ci('/api/ci/ulohy/vyzdvihni');
@@ -100,9 +102,12 @@ test('Úloha z Teams: zapísaná → vyzdvihnutá workflowom → zlúčená → 
   assert.ok(!JSON.stringify(r.data).includes('Pali Testovací'), 'meno do verejného repozitára nejde');
   assert.equal((await ci('/api/ci/ulohy/vyzdvihni')).data.uloha, null, 'druhý beh ju už nedostane');
   assert.equal((await ci(`/api/ci/ulohy/${u.id}`, { issue: 101 })).status, 200);
-  assert.equal((await ci(`/api/ci/ulohy/${u.id}`, { stav: 'zlucena', pr: 102, zhrnutie: 'V Sestre je dlhé čakanie zvýraznené.' })).status, 200);
+  await ulohy.skontroluj(s.store, { fetchImpl, nasadene: {} });
+  assert.equal((await admin.get('/api/admin/agents/ulohy')).data.ulohy[0].stav, 'riesi-sa', 'otvorené issue = ešte sa rieši');
+  issueStav = { state: 'closed', labels: [{ name: 'uloha-z-teams' }, { name: 'hotovo' }] };
+  await ulohy.skontroluj(s.store, { fetchImpl, nasadene: {} });
   u = (await admin.get('/api/admin/agents/ulohy')).data.ulohy[0];
-  assert.equal(u.stav, 'zlucena'); assert.equal(u.issue, 101); assert.equal(u.pr, 102); assert.match(u.url, /issues\/101$/);
+  assert.equal(u.stav, 'zlucena'); assert.equal(u.issue, 101); assert.match(u.url, /issues\/101$/);
   const n = teamsPosts.length;
   await ulohy.skontroluj(s.store, { fetchImpl, nasadene: {} });
   assert.equal(teamsPosts.length, n, 'kým server nebeží s novým kódom, nič neohlasuje');
@@ -119,10 +124,19 @@ test('Úloha z Teams: neúspech sa ohlási v Teams s dôvodom', async () => {
   plan = [nastroj('zapis_ulohu', { nazov: 'TV: väčšie písmo', popis: 'Na TV zväčšiť písmo čísla pacienta o štvrtinu.' }), text('Zapísané.')];
   await teams('urob na TV väčšie písmo čísla');
   const { uloha } = (await ci('/api/ci/ulohy/vyzdvihni')).data;
-  const r = await ci(`/api/ci/ulohy/${uloha.id}`, { stav: 'nevyslo', dovod: 'Neprešli testy servera.' });
-  assert.equal(r.status, 200); assert.equal(r.data.uloha.stav, 'nevyslo');
+  await ci(`/api/ci/ulohy/${uloha.id}`, { issue: 103 });
+  issueStav = { state: 'closed', labels: [{ name: 'uloha-z-teams' }, { name: 'nevyslo' }] };
+  await ulohy.skontroluj(s.store, { fetchImpl, nasadene: {} });
+  assert.equal((await admin.get('/api/admin/agents/ulohy')).data.ulohy[0].stav, 'nevyslo');
   assert.match(JSON.stringify(teamsPosts[teamsPosts.length - 1]), /⚠ Úlohu sa nepodarilo zrealizovať: TV: väčšie písmo/);
-  assert.match(JSON.stringify(teamsPosts[teamsPosts.length - 1]), /Neprešli testy servera/);
+  assert.match(JSON.stringify(teamsPosts[teamsPosts.length - 1]), /issues\/103/);
+  // aj workflow môže nahlásiť zlyhanie (napr. issue sa nezaložilo)
+  plan = [nastroj('zapis_ulohu', { nazov: 'Tablet: väčšie tlačidlo', popis: 'Na tablete zväčšiť tlačidlo Zobrať číslo.' }), text('Zapísané.')];
+  await teams('urob na tablete väčšie tlačidlo');
+  const d = (await ci('/api/ci/ulohy/vyzdvihni')).data.uloha;
+  const r = await ci(`/api/ci/ulohy/${d.id}`, { stav: 'nevyslo', dovod: 'GitHub nedostupný.' });
+  assert.equal(r.status, 200); assert.equal(r.data.uloha.stav, 'nevyslo');
+  assert.match(JSON.stringify(teamsPosts[teamsPosts.length - 1]), /GitHub nedostupný/);
 });
 
 test('Agent si pamätá vlákno – „áno“ nadviaže na jeho návrh; iné vlákno začína nanovo', async () => {

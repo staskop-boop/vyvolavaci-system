@@ -1785,8 +1785,8 @@
       <section class="card stack" id="sec-ulohy"><h2>Rozhodnutia z Teams → úlohy</h2>
         <p class="hint">Keď v Teams napíšete <b>@Agenti</b> rozhodnutie alebo pokyn (napr. „Zmeň AVF na 40 minút“, „Rozhodli sme: v Sestre zvýrazniť pacienta, ktorý čaká nad 30 minút“
           alebo „áno“ na návrh agenta), agent ho zrealizuje: zmenu plánovaného času služby urobí hneď, ostatné zapíše ako úlohu. Do ~10 minút si ju
-          vyzdvihne GitHub (<code>${esc(bot.githubRepo || '')}</code>, workflow Úloha z Teams) a založí z nej úlohu; po naprogramovaní a zelených testoch
-          sa sama zlúči a nasadí a agent to ohlási v kanáli. Repozitár je verejný – do úlohy nejdú mená ani nič o pacientoch.</p>
+          vyzdvihne GitHub (<code>${esc(bot.githubRepo || '')}</code>, workflow Úloha z Teams) a založí z nej úlohu. Raz za hodinu ju naprogramuje Claude,
+          po zelených testoch sa sama zlúči a nasadí a agent to ohlási v kanáli. Repozitár je verejný – do úlohy nejdú mená ani nič o pacientoch.</p>
         ${ul.ulohy.length ? `<div class="stats-scroll"><table class="stats-table"><thead><tr><th>Kedy</th><th>Rozhodnutie</th><th>Kto</th><th>Stav</th></tr></thead><tbody>
           ${ul.ulohy.map((u) => `<tr><td>${esc(fmtDateTime(u.kedy))}</td><td>${u.url ? `<a href="${esc(u.url)}" target="_blank" rel="noopener">#${u.issue}</a> ` : ''}${esc(u.nazov)}</td>
             <td>${esc(u.kto || '')}</td><td>${u.stav === 'nevyslo' ? '⚠ ' : u.stav === 'nasadena' ? '✓ ' : ''}${esc(u.stavText)}${u.poznamka ? `<div class="hint">${esc(u.poznamka)}</div>` : ''}</td></tr>`).join('')}

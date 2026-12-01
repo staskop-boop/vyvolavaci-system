@@ -8,9 +8,11 @@
  *   – všetko ostatné (oprava, nová funkcia, zmena správania) → úloha v databáze servera (stav „čaká“).
  * Workflow „Úloha z Teams“ (.github/workflows/ulohy-z-teams.yml) sa každých 10 minút pýta servera na ďalšiu úlohu. Preukáže sa
  * podpísaným tokenom GitHub Actions (OIDC) – server overí podpis GitHubu, repozitár, workflow aj vetvu main, takže netreba žiadne
- * heslo ani token. Server mu dá zadanie a kľúč Anthropic agentov; workflow založí GitHub issue, Claude Code úlohu naprogramuje,
- * prejdú testy, zmena sa zlúči do main a výsledok workflow nahlási späť. Lokálny server si main stiahne do 5 minút – súbor
- * nasadene-ulohy/<id>.json v novom kóde znamená, že úloha je nasadená, a agent to ohlási v Teams.
+ * heslo ani token. Server mu dá len zadanie (žiadne tajomstvá) a workflow z neho založí GitHub issue (štítok „uloha-z-teams“).
+ * Issue raz za hodinu naprogramuje naplánovaná úloha v Claude Paliho účtu (Pali, 2026-12-01: kľúč Anthropic nesmie opustiť server),
+ * po zelených testoch a CI ho zlúči do main a dá štítok „hotovo“ (pri neúspechu „nevyslo“ s komentárom). Server stav issue číta
+ * z verejného API GitHubu. Lokálny server si main stiahne do 5 minút – súbor nasadene-ulohy/<id>.json v novom kóde znamená,
+ * že úloha je nasadená, a agent to ohlási v Teams.
  *
  * Repozitár je verejný – do úlohy ide len text rozhodnutia, nikdy mená (kto rozhodol ostáva len v databáze servera)
  * ani nič o pacientoch.
@@ -26,7 +28,8 @@ const REPO = process.env.ADNA_GITHUB_REPO || 'staskop-boop/vyvolavaci-system';
 const WORKFLOW = `${REPO}/.github/workflows/ulohy-z-teams.yml@refs/heads/main`;
 const OIDC_ISS = 'https://token.actions.githubusercontent.com';
 const OIDC_AUD = 'adna-ulohy';
-const BEH_MAX_MIN = 90;     // úloha, ktorej beh sa dovtedy neozval, sa označí ako nevydarená
+const BEZ_ISSUE_MIN = 60;   // vyzdvihnutá úloha bez založeného issue → nevydarená
+const RIESI_MAX_HOD = 24;   // úloha sa do 24 h nevyriešila → nevydarená
 
 const STAVY = { caka: 'čaká na spracovanie', 'riesi-sa': 'programuje sa', zlucena: 'zlúčená, čaká na nasadenie',
   nasadena: 'nasadená', nevyslo: 'nepodarilo sa' };
@@ -79,7 +82,7 @@ function zapis(store, { nazov, popis } = {}, { kto } = {}) {
     .run(clock.nowIso(), 'kod', title, body, cisty(kto, 80) || null, 'caka', clock.nowIso()).lastInsertRowid);
   log.info('Úloha z Teams zapísaná', { id });
   return { ok: true, uloha: pre(riadok(db, id)),
-    poznamka: 'Úloha je zapísaná. Programovať sa začne do ~10 minút; keď bude nasadená (alebo ak sa nepodarí), ohlásim to v kanáli.' };
+    poznamka: 'Úloha je zapísaná. Naprogramuje sa zvyčajne do hodiny; keď bude nasadená (alebo ak sa nepodarí), ohlásim to v kanáli.' };
 }
 
 /** Rozhodnutie „zmeň plánovaný čas služby“ – server ho urobí hneď. */
@@ -154,19 +157,34 @@ async function hlasenie(store, id, b = {}, { fetchImpl = globalThis.fetch } = {}
     db.prepare('UPDATE teams_ulohy SET summary = ? WHERE id = ?').run(cisty(b.zhrnutie, 800) || null, id);
     nastavStav(db, id, 'zlucena', null);
   } else if (b.stav === 'nevyslo') {
-    const dovod = cisty(b.dovod, 800) || 'Claude Code alebo testy zlyhali.';
-    nastavStav(db, id, 'nevyslo', dovod);
-    const u = riadok(db, id);
-    await agenti.posliTextDoTeams(db, `⚠ Úlohu sa nepodarilo zrealizovať: ${u.title}`,
-      `Nič sa nezmenilo ani nenasadilo. ${dovod}${u.url ? ` Podrobnosti: ${u.url}` : ''} Upresnite rozhodnutie a napíšte ho agentom znova.`, { fetchImpl });
+    await nevyslo(db, riadok(db, id), cisty(b.dovod, 800) || 'Spracovanie zlyhalo.', fetchImpl);
   } else if (b.stav && b.stav !== 'riesi-sa') return { status: 400, chyba: 'Neznámy stav.' };
   return { status: 200, uloha: pre(riadok(db, id)) };
 }
 
-/** Každých 5 minút: ohlásiť nasadené úlohy (kód je už v bežiacom serveri) a označiť behy, ktoré sa neozvali. */
+/** Stav issue vo verejnom repozitári (bez tokenu). */
+async function stavIssue(issue, fetchImpl) {
+  const res = await fetchImpl(`https://api.github.com/repos/${REPO}/issues/${issue}`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'adna-server' },
+    signal: AbortSignal.timeout(15000) });
+  if (!res.ok) return null;
+  const d = await res.json();
+  return { state: d.state, stitky: (d.labels || []).map((l) => (typeof l === 'string' ? l : l.name)) };
+}
+
+async function nevyslo(db, r, dovod, fetchImpl) {
+  nastavStav(db, r.id, 'nevyslo', dovod);
+  await agenti.posliTextDoTeams(db, `⚠ Úlohu sa nepodarilo zrealizovať: ${r.title}`,
+    `Nič sa nezmenilo ani nenasadilo. ${dovod}${r.url ? ` Podrobnosti: ${r.url}` : ''} Upresnite rozhodnutie a napíšte ho agentom znova.`, { fetchImpl });
+}
+
+/**
+ * Každých 5 minút: ohlásiť nasadené úlohy (kód je už v bežiacom serveri), zistiť stav úloh v GitHube
+ * (štítok „hotovo“ = zlúčená, „nevyslo“ = nepodarilo sa – dávajú ich naplánované spracovanie v Claude) a označiť zaseknuté.
+ */
 async function skontroluj(store, { fetchImpl = globalThis.fetch, nasadene = NASADENE } = {}) {
   const db = store.db; tabulka(db);
   const zmeny = [];
+  const teraz = Date.parse(clock.nowIso());
   for (const r of db.prepare("SELECT * FROM teams_ulohy WHERE kind = 'kod' AND state IN ('riesi-sa','zlucena')").all()) {
     const hotovo = nasadene[String(r.id)];
     if (hotovo) {
@@ -175,11 +193,19 @@ async function skontroluj(store, { fetchImpl = globalThis.fetch, nasadene = NASA
       await agenti.posliTextDoTeams(db, `✅ Nasadené: ${r.title}${r.issue ? ` (úloha #${r.issue})` : ''}`,
         zhrnutie || 'Zmena je zlúčená do main a server už beží s novou verziou.', { fetchImpl });
       zmeny.push({ id: r.id, stav: 'nasadena' });
-    } else if (r.state === 'riesi-sa' && Date.parse(clock.nowIso()) - Date.parse(r.state_at) > BEH_MAX_MIN * 60_000) {
-      nastavStav(db, r.id, 'nevyslo', `Spracovanie sa do ${BEH_MAX_MIN} minút neozvalo.`);
-      await agenti.posliTextDoTeams(db, `⚠ Úlohu sa nepodarilo zrealizovať: ${r.title}`,
-        `Spracovanie sa do ${BEH_MAX_MIN} minút neozvalo – nič sa nenasadilo. Napíšte rozhodnutie agentom znova.`, { fetchImpl });
-      zmeny.push({ id: r.id, stav: 'nevyslo' });
+      continue;
+    }
+    if (!r.issue) {
+      if (teraz - Date.parse(r.state_at) > BEZ_ISSUE_MIN * 60_000) { await nevyslo(db, r, 'Úlohu sa nepodarilo zapísať do GitHubu.', fetchImpl); zmeny.push({ id: r.id, stav: 'nevyslo' }); }
+      continue;
+    }
+    let st = null;
+    try { st = await stavIssue(r.issue, fetchImpl); } catch (e) { log.warn('Úloha z Teams: kontrola stavu zlyhala', { error: e.message }); }
+    if (st && st.stitky.includes('nevyslo')) { await nevyslo(db, r, 'Dôvod je v komentári úlohy v GitHube.', fetchImpl); zmeny.push({ id: r.id, stav: 'nevyslo' }); }
+    else if (st && st.stitky.includes('hotovo')) { if (r.state !== 'zlucena') { nastavStav(db, r.id, 'zlucena', null); zmeny.push({ id: r.id, stav: 'zlucena' }); } }
+    else if (st && st.state === 'closed') { await nevyslo(db, r, 'Úloha bola v GitHube zavretá bez zmeny.', fetchImpl); zmeny.push({ id: r.id, stav: 'nevyslo' }); }
+    else if (r.state === 'riesi-sa' && teraz - Date.parse(r.created_at) > RIESI_MAX_HOD * 3600_000) {
+      await nevyslo(db, r, `Úloha sa do ${RIESI_MAX_HOD} hodín nevyriešila.`, fetchImpl); zmeny.push({ id: r.id, stav: 'nevyslo' });
     }
   }
   return zmeny;

@@ -138,7 +138,7 @@ const NASTROJ_SLUZBA = {
 const NASTROJ_ULOHA = {
   name: 'zapis_ulohu',
   description: 'Zapíše rozhodnutie z chatu ako úlohu pre vývoj systému AdNa (oprava, nová funkcia, zmena správania Sestry, TV, tabletu, štatistík, agentov…). '
-    + 'Úloha sa automaticky naprogramuje (Claude Code), otestuje, zlúči a nasadí na server, výsledok príde do tohto kanála. '
+    + 'Úloha sa automaticky naprogramuje (Claude, zvyčajne do hodiny), otestuje, zlúči a nasadí na server, výsledok príde do tohto kanála. '
     + 'Použi LEN pri jasnom rozhodnutí alebo pokyne človeka, nie pri otázke či úvahe. Zmenu času služby nerob úlohou – na to je zmen_cas_sluzby.',
   input_schema: { type: 'object', properties: {
     nazov: { type: 'string', description: 'Krátky názov úlohy po slovensky (do 80 znakov), napr. „Sestra: upozornenie na pacienta čakajúceho nad 30 min“.' },

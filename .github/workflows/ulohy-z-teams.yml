@@ -2,7 +2,8 @@
 # Každých 10 minút sa workflow spýta servera vyvolavaci.adna.sk na ďalšiu úlohu. Preukáže sa podpísaným tokenom GitHub Actions
 # (OIDC, publikum „adna-ulohy“) – server overí podpis GitHubu, repozitár, tento súbor a vetvu main (server/src/ulohy.js).
 # Server vráti len zadanie (žiadne tajomstvá) a workflow z neho založí GitHub issue so štítkom „uloha-z-teams“ a číslo nahlási
-# serveru. Kto issue naprogramuje, sa ešte rozhoduje (Pali, 2026-12-01). Pri chybe workflow nahlási dôvod (server ho pošle do Teams).
+# serveru. Issue raz za hodinu naprogramuje naplánovaná úloha v Claude
+# (Pali, 2026-12-01) – kľúč Anthropic neopúšťa server. Pri chybe workflow nahlási dôvod (server ho pošle do Teams).
 name: Úloha z Teams
 on:
   schedule:
