@@ -608,10 +608,8 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await toastWith(A, /Teams Workflows/);
     await A.fill('#bot-key', 'zly-kluc'); await A.click('#f-teams-bot button[type=submit]');
     await toastWith(A, /sk-ant-/);
-    // rozhodnutia z Teams → úlohy (2026-12-01): GitHub token sa overí, sekcia ukazuje, že token chýba
-    await A.locator('#sec-ulohy', { hasText: 'GitHub token chýba' }).waitFor();
-    await A.fill('#gh-token', 'zly-token'); await A.click('#f-github button[type=submit]');
-    await toastWith(A, /github_pat_/);
+    // rozhodnutia z Teams → úlohy (2026-12-01)
+    await A.locator('#sec-ulohy', { hasText: 'Zatiaľ žiadne rozhodnutia z Teams' }).waitFor();
     await A.locator('#sec-dozor', { hasText: 'Priebežný dozor prevádzky' }).waitFor();
     assert.equal(await A.locator('#dozor-on').isChecked(), true, 'dozor je predvolene zapnutý');
     // príčina dňa s meškaním (napr. vlaky)

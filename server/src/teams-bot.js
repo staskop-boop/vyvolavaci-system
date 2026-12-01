@@ -37,8 +37,7 @@ const apiKey = (c) => c.apiKey || process.env.ANTHROPIC_API_KEY || '';
 /** Stav pre správcu – tajomstvá späť neposielame. */
 function stav(db) {
   const c = cfg(db);
-  return { token: !!c.token, apiKey: !!apiKey(c), apiKeyEnd: c.apiKey ? c.apiKey.slice(-4) : null, githubToken: !!(c.githubToken || process.env.ADNA_GITHUB_TOKEN),
-    githubRepo: ulohy.REPO, lastAt: c.lastAt || null, lastOk: c.lastOk ?? null,
+  return { token: !!c.token, apiKey: !!apiKey(c), apiKeyEnd: c.apiKey ? c.apiKey.slice(-4) : null, githubRepo: ulohy.REPO, lastAt: c.lastAt || null, lastOk: c.lastOk ?? null,
     lastError: c.lastError || null, questions: c.questions || 0 };
 }
 
@@ -54,11 +53,6 @@ function nastav(db, b) {
     const k = String(b.apiKey || '').trim();
     if (!k) delete c.apiKey;
     else { if (!/^sk-ant-[A-Za-z0-9_-]{20,300}$/.test(k)) return { error: 'Kľúč Anthropic má tvar sk-ant-… – skopírujte ho celý.' }; c.apiKey = k; }
-  }
-  if (b && 'githubToken' in b) {
-    const g = String(b.githubToken || '').trim();
-    if (!g) delete c.githubToken;
-    else { if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,255}$/.test(g)) return { error: 'GitHub token má tvar github_pat_… – skopírujte ho celý.' }; c.githubToken = g; }
   }
   save(db, c);
   return { error: null };
@@ -245,7 +239,7 @@ async function spytajSaClaude(store, q, { createImpl, fetchImpl, kto, vlakno = n
   const nastroj = async (b) => {
     if (b.name === 'statistiky') return statistiky(store, b.input);
     if (b.name === 'zmen_cas_sluzby') { const r = ulohy.zmenSluzbu(store, b.input, { kto }); if (r.ok) log.info('Teams: rozhodnutie – zmena času služby', { sluzba: r.sluzba, minut: r.teraz }); return r; }
-    if (b.name === 'zapis_ulohu') return ulohy.zapis(store, b.input, { kto, fetchImpl });
+    if (b.name === 'zapis_ulohu') return ulohy.zapis(store, b.input, { kto });
     return { chyba: 'Neznámy nástroj.' };
   };
   try {
