@@ -1531,8 +1531,8 @@
           <td class="num">${mins(d.avgWait)}</td><td class="num">${delayHtml(d)}</td><td class="num">${d.planned ? mins(d.maxDelay) : '–'}</td>
           <td class="num">${pct(d.onTime, d.planned)}</td><td class="num">${mins(isDoc ? d.avgExam : d.avgNurse)}</td></tr>`).join('')}</tbody></table></div>
         <p class="hint">${isDoc ? `Čakanie = od chvíle, keď pacienta sestra poslala k lekárovi, po vaše vyvolanie (priamo k lekárovi = 0).
-          Vyšetrenie = od vášho vyvolania po „Ukončený“. Meškanie = vstup vášho pacienta k sestre oproti termínu (ak prišiel neskôr, počíta sa od príchodu).`
-          : `Čakanie = od príchodu pacienta po vaše vyvolanie. Meškanie = vaše vyvolanie oproti termínu (ak prišiel neskôr, počíta sa od príchodu).
+          Vyšetrenie = od vášho vyvolania po „Ukončený“. Meškanie = o koľko neskôr sestra vyvolala vášho pacienta oproti jeho objednanému času (napr. objednaný na 9:00, vyvolaný 9:06 = +6 min; ak prišiel neskôr, počíta sa od príchodu) – nie je to čakanie na vás.`
+          : `Čakanie = od príchodu pacienta po vaše vyvolanie. Meškanie = o koľko neskôr ste pacienta vyvolali oproti jeho objednanému času (napr. objednaný na 9:00, vyvolaný 9:06 = +6 min; ak prišiel neskôr, počíta sa od príchodu).
           Čas u vás = od vyvolania po „K lekárovi“ (alebo „Ukončený“).`}
           Pacient sa počíta tomu, kto bol prihlásený, keď ho vyvolal – pri striedaní v tej istej ambulancii má každý svoje čísla.</p>
       </section>
@@ -1643,7 +1643,7 @@
         <p class="hint"><b>Skutočné časy podľa výkonu</b> – podklad na nastavenie dĺžok služieb pri objednávaní. U sestry = od vyvolania sestrou po „K lekárovi“,
           čakanie na lekára = od „K lekárovi“ po vyvolanie lekárom, u lekára = od vyvolania lekárom po „K sestre na ukončenie“ (alebo „Ukončený“),
           celá návšteva = od vstupu k sestre po „Ukončený“ (celý priechod – s ním sa porovnáva plánovaný čas služby; ten sa nastavuje na karte Služby a návrhy). Medián je odolnejší voči výnimočne dlhým návštevám – na nastavenie časov je spoľahlivejší ako priemer.
-          Meškanie k sestre = vstup k sestre oproti termínu (termín = keď sestra vezme pacienta k sebe). Typ pacienta zadáva sestra pri pacientovi; bez neho je pacient v riadku „Výkon nezadaný“.</p>
+          Meškanie k sestre = o koľko neskôr sestra vyvolala pacienta oproti jeho objednanému času (napr. objednaný na 9:00, vyvolaný 9:06 = +6 min; ak prišiel neskôr, počíta sa od príchodu). Typ pacienta zadáva sestra pri pacientovi; bez neho je pacient v riadku „Výkon nezadaný“.</p>
       </section></div>`;
       return;
     }
@@ -1665,8 +1665,8 @@
         <tbody>${r.doctors.map((d) => row(d)).join('')}${r.doctors.length > 1 ? row({ ...t, doctor: 'Spolu' }, 'total') : ''}</tbody></table></div>
         ${t.statsOff ? `<p class="nurse-only"><b>${t.statsOff} mimo časových štatistík</b> (odložení pacienti, napr. čakali na zákrok) – sú v počte pacientov, ale ich čakanie, meškanie a časy sa nepočítajú.</p>` : ''}
         ${r.nurseOnly ? `<p class="nurse-only"><b>+ ${r.nurseOnly} len u sestry</b> (k lekárovi nešli, lekárom sa nepočítajú)${(r.nurseOnlyReasons || []).length ? ' – prečo: ' + r.nurseOnlyReasons.map((x) => `${esc(x.reason)} <b>${x.count}</b>`).join(' · ') : ''}</p>` : ''}
-        <p class="hint">${r.twoStepSince ? `Od ${esc(fmtDay(r.twoStepSince))} má návšteva dva kroky – najprv sestra (čas objednania = vstup k sestre), potom lekár.
-          Lekárovi sa počíta čakanie od „K lekárovi“ po jeho vyvolanie a čas u neho. <b>Meškanie k sestre</b> = vstup pacienta k sestre oproti termínu, <b>meškanie k lekárovi</b> = vyvolanie lekárom oproti termínu (ak pacient prišiel neskôr, od príchodu) – to je meškanie, ktoré pacient reálne pocíti. Priemer zahŕňa aj pacientov vzatých skôr (predstih ho znižuje), preto pozri aj maximum a počet nad 15 min.
+        <p class="hint">${r.twoStepSince ? `Od ${esc(fmtDay(r.twoStepSince))} má návšteva dva kroky – najprv sestra (objednaný čas = kedy má ísť pacient k sestre), potom lekár.
+          Lekárovi sa počíta čakanie od „K lekárovi“ po jeho vyvolanie a čas u neho. <b>Meškanie k sestre</b> = o koľko neskôr sestra vyvolala pacienta oproti jeho objednanému času (napr. objednaný na 9:00, vyvolaný 9:06 = +6 min), <b>meškanie k lekárovi</b> = vyvolanie lekárom oproti objednanému času (ak pacient prišiel neskôr, oboje od príchodu) – to je meškanie, ktoré pacient reálne pocíti. Priemer zahŕňa aj pacientov vzatých skôr (predstih ho znižuje), preto pozri aj maximum a počet nad 15 min.
           Pacient ukončený len u sestry sa lekárovi nepočíta. ` : ''}<b>Pacienti = S plán. časom + Vyradení + Bez termínu.</b> Staršie dni: čakanie = od príchodu (lístok/kartička) po prvé vyvolanie. Meškanie = prvé vyvolanie oproti plánovanému času (ak pacient prišiel neskôr, počíta sa od príchodu) – rovnako ako na TV.
           Vyšetrenie = od vyvolania po „Ukončený“. <b>Zabudnuté ukončenie</b> = pacient ostal neukončený a server ho po 2 h ukončil sám (sestre, ak ostal u nej alebo na ukončení; lekárovi, ak ho neposlal na ukončenie) – do časov sa nepočíta. Lekár sa berie z ambulancie, ktorú sestra mala v čase vyvolania nastavenú.
           ${r.doctorDataSince ? `Lekári sa ukladajú od ${esc(fmtDay(r.doctorDataSince))}; staršie vyvolania sú v riadku „Lekár nebol zadaný“.` : 'Pri vyvolaniach zatiaľ nebol zadaný lekár – nastavte ho v Zozname tlačidlom Lekár.'}</p>
