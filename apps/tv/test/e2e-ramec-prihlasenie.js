@@ -106,7 +106,26 @@ async function skus(rozsirenie, overZonu) {
         await page.waitForTimeout(500);
         z.vnor = await rozmer('#vnor');
         z.p2 = await f.frameLocator('#vnor').locator('#p2').evaluate((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
-        await page.keyboard.press('Escape');
+        await f.frameLocator('#vnor').locator('body').evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+        await page.waitForTimeout(300);
+        z.vnorSpat = await rozmer('#vnor');
+        // 1.3: roztiahnutie vydrží obnovenie obrazovky aj zmenšenie, ktoré spraví prehrávač sám (bez kliknutia)
+        await f.locator('#fs').click();
+        await page.waitForTimeout(300);
+        await page.reload();
+        await f.locator('#prehravac').waitFor({ timeout: 8000 });
+        await page.waitForTimeout(1600);
+        z.poObnoveni = await rozmer('#prehravac');
+        await f.locator('body').evaluate(() => document.exitFullscreen());
+        await page.waitForTimeout(1600);
+        z.poSamovolnom = await rozmer('#prehravac');
+        await f.locator('#fs').click();                      // človek zmenší → natrvalo
+        await page.waitForTimeout(1600);
+        z.poCloveku = await rozmer('#prehravac');
+        await page.reload();
+        await f.locator('#prehravac').waitFor({ timeout: 8000 });
+        await page.waitForTimeout(1600);
+        z.poCloveku2 = await rozmer('#prehravac');
         zona = z;
       });
       assert.equal(s, 'PRIHLASENY');
@@ -121,6 +140,13 @@ async function skus(rozsirenie, overZonu) {
       assert.deepEqual(zona.vnor, [800, 400], JSON.stringify(zona));
       assert.deepEqual(zona.p2, [800, 400]);
     });
-    console.log(`\n${ok}/4 OK`);
+    await step('roztiahnutie sa samo obnoví po obnovení obrazovky aj po samovoľnom zmenšení; zmenšenie od človeka platí natrvalo', async () => {
+      assert.deepEqual(zona.vnorSpat, [324, 184], JSON.stringify(zona));
+      assert.deepEqual(zona.poObnoveni, [800, 400], JSON.stringify(zona));
+      assert.deepEqual(zona.poSamovolnom, [800, 400], JSON.stringify(zona));
+      assert.deepEqual(zona.poCloveku, [300, 150], JSON.stringify(zona));
+      assert.deepEqual(zona.poCloveku2, [300, 150], JSON.stringify(zona));
+    });
+    console.log(`\n${ok}/5 OK`);
   } finally { server.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch(() => process.exit(1));

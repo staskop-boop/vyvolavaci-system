@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AdNa – TV prehrávač v obrazovke čakárne",
-  "version": "1.2",
+  "version": "1.3",
   "description": "Iba pre kioskový profil obrazovky AdNa: dovolí zobraziť a prihlásiť webový prehrávač Antik TV vo vyhradenej zóne stránky /obrazovka/.",
   "permissions": [
     "declarativeNetRequest",

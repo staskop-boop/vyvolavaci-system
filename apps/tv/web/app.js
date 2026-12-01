@@ -748,16 +748,18 @@
   applyTheme();
   loadNews(); setInterval(loadNews, 5 * 60_000);
   setInterval(loadWeather, 10 * 60_000);
-  // po aktualizácii servera (zmenil sa identifikátor spustenia) sa obrazovka obnoví – keď práve nikoho nevyvoláva
+  // Po aktualizácii sa obrazovka obnoví – keď práve nikoho nevyvoláva. 2026-12-01: len keď sa zmenil kód obrazovky
+  // (h.tv), nie po každom reštarte servera – obnovenie stránky znova načíta aj Antik TV a zmenší ho.
   let bootId = null;
   async function checkBoot() {
     try {
       const h = await (await fetch('/api/health', { cache: 'no-store' })).json();
-      if (!h.boot) return;
-      if (bootId && h.boot !== bootId) {
+      const v = h.tv || h.boot;
+      if (!v) return;
+      if (bootId && v !== bootId) {
         if (el.tvCall.classList.contains('hidden')) location.reload(); else return;   // počká na koniec vyvolania
       }
-      bootId = h.boot;
+      bootId = v;
     } catch {}
   }
   checkBoot(); setInterval(checkBoot, 60_000);

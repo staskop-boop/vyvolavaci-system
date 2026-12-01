@@ -6,6 +6,26 @@ const fs = require('node:fs');
 const express = require('express');
 // identifikátor spustenia servera – po aktualizácii (reštarte) sa zmení a obrazovka v čakárni sa sama obnoví
 const BOOT_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);   // + náhoda: dva servery spustené naraz sa musia líšiť (prenos údajov)
+
+/**
+ * Verzia webovej aplikácie = odtlačok jej kódu (.html/.js/.css) a spoločných súborov v shared/.
+ * 2026-12-01: obrazovka v čakárni sa obnovovala po každom reštarte servera (aktualizácia main niekoľkokrát
+ * denne) a pri tom sa zmenšil roztiahnutý Antik TV. Teraz sa obnoví, len keď sa jej kód naozaj zmenil.
+ */
+function webVersion(...dirs) {
+  const h = crypto.createHash('sha1');
+  const walk = (dir) => {
+    let items;
+    try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const it of items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const f = path.join(dir, it.name);
+      if (it.isDirectory()) walk(f);
+      else if (/\.(?:html|js|css)$/.test(it.name)) { h.update(path.relative(dir, f) + '\0'); h.update(fs.readFileSync(f)); }
+    }
+  };
+  for (const d of dirs) walk(d);
+  return h.digest('hex').slice(0, 12);
+}
 const { WebSocketServer } = require('ws');
 const config = require('./config');
 const db = require('./db');
@@ -117,7 +137,8 @@ function createServer(opts = {}) {
   };
 
   // ---------- verejné ----------
-  app.get('/api/health', (req, res) => res.json({ ok: true, time: clock.nowIso(), day: clock.today(), boot: BOOT_ID }));
+  const tvVersion = webVersion(path.join(config.appsDir, 'tv', 'web'), config.sharedDir);
+  app.get('/api/health', (req, res) => res.json({ ok: true, time: clock.nowIso(), day: clock.today(), boot: BOOT_ID, tv: tvVersion }));
   // verejný kľúč servera pre obnovu hesla (workflow ním heslo zašifruje); „posledna“ = kedy bola naposledy použitá obnova
   app.get('/api/public/obnova-kluc', (req, res) => {
     const r = database.prepare("SELECT value FROM settings WHERE key LIKE 'obnovaHesla:%' ORDER BY rowid DESC LIMIT 1").get();
