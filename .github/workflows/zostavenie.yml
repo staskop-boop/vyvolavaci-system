@@ -44,7 +44,9 @@ jobs:
           for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:8081/api/health && break; sleep 1; done
           docker exec -e ADNA_NEW_PASSWORD=Testovacie-heslo-CI-1 stary node --disable-warning=ExperimentalWarning src/cli.js
           curl -fsS -c /tmp/c -H 'Content-Type: application/json' -d '{"username":"admin","password":"Testovacie-heslo-CI-1"}' http://127.0.0.1:8081/api/auth/login >/dev/null
-          curl -fsS -b /tmp/c -H 'Content-Type: application/json' -d '{"cardNo":"K7"}' http://127.0.0.1:8081/api/staff/cards | head -c 300; echo
+          # prvý pacient len pri zadanom personáli – lekár pre ambulanciu 1
+          curl -fsS -b /tmp/c -H 'Content-Type: application/json' -d '{"name":"MUDr. Test"}' http://127.0.0.1:8081/api/staff/rooms/1/doctor >/dev/null
+          curl -fsS -b /tmp/c -H 'Content-Type: application/json' -d '{"cardNo":"K7","roomId":1}' http://127.0.0.1:8081/api/staff/cards | head -c 300; echo
       - name: Nový server a prenos údajov
         run: |
           set -e
