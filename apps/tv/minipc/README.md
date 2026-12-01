@@ -38,6 +38,12 @@ Rozšírenie sa načíta z tohto priečinka, preto nová verzia platí hneď po 
 (napr. `C:\AdNa\obrazovka`) a rozšírenie načítajte práve odtiaľ. Bez internetu sa spustí doterajšia verzia.
 Vypnutie: prepínač `-BezAktualizacie`. Aplikácie Sestra a obrazovka sú webové stránky, aktualizuje ich server sám.
 
+## Roztiahnutý prehrávač ostane roztiahnutý (rozšírenie 1.3, 2026-12-01)
+Tlačidlo roztiahnutia v prehrávači Antik zväčší obraz na celú TV zónu. Rozšírenie si to pamätá a samo obnoví, keď sa
+obrazovka alebo prehrávač znova načíta, alebo keď prehrávač obraz zmenší sám. Natrvalo ho zmenší len človek – tým istým
+tlačidlom alebo Esc. Obrazovka sa navyše sama obnovuje už len vtedy, keď sa zmenil jej kód (`/api/health` → `tv`),
+nie po každom reštarte servera.
+
 ## Dva režimy
 | Režim | Ako funguje | Kedy |
 |---|---|---|

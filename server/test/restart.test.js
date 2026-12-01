@@ -42,9 +42,14 @@ test('po tvrdom reštarte servera ostanú čísla, stavy, vyvolania, heslo aj na
   await staff.post('/api/staff/call-next', { roomId: st.rooms[1].id });
   await staff.put('/api/admin/settings', { recentCount: 4 });
 
+  const pred = await (await fetch(base + '/api/health')).json();
   proc.kill('SIGKILL');
   await new Promise((r) => proc.once('exit', r));
   await startProc();
+  const po = await (await fetch(base + '/api/health')).json();
+  assert.notEqual(po.boot, pred.boot, 'nové spustenie servera');
+  assert.match(String(po.tv), /^[0-9a-f]{12}$/);
+  assert.equal(po.tv, pred.tv, 'kód obrazovky sa nezmenil → obrazovka v čakárni sa neobnoví (Antik TV ostane roztiahnutý)');
 
   const again = (await staff.get('/api/staff/state'));
   assert.equal(again.status, 200, 'prihlásenie sestry prežije reštart servera');
