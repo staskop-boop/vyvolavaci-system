@@ -7,7 +7,8 @@ const { createServer } = require('./app');
 process.on('uncaughtException', (e) => { log.error('uncaughtException', { err: String(e.stack || e).slice(0, 1000) }); });
 process.on('unhandledRejection', (e) => { log.error('unhandledRejection', { err: String(e && e.stack || e).slice(0, 1000) }); });
 
-const s = createServer();
+// ADNA_BEZ_KONTROLY_PERSONALU=1 len pre staršie e2e testy – v prevádzke sa prvý pacient bez personálu nepridá
+const s = createServer({ requireStaff: process.env.ADNA_BEZ_KONTROLY_PERSONALU !== '1' });
 s.server.listen(config.port, config.host, () => {
   log.info('Server AdNa beží', { port: config.port });
   const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);

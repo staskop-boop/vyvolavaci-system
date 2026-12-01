@@ -18,7 +18,7 @@ const results = [];
 
 function startServer() {
   proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(__dirname, '..', 'server', 'src', 'index.js')], {
-    env: { ...process.env, ADNA_PORT: String(PORT), ADNA_HOST: '127.0.0.1', ADNA_DATA_DIR: DATA, ADNA_QUIET: '1' }, stdio: 'ignore',
+    env: { ...process.env, ADNA_PORT: String(PORT), ADNA_HOST: '127.0.0.1', ADNA_DATA_DIR: DATA, ADNA_QUIET: '1', ADNA_BEZ_KONTROLY_PERSONALU: '1' }, stdio: 'ignore',
   });
   return (async () => {
     for (let i = 0; i < 100; i++) { try { if ((await fetch(BASE + '/api/health')).ok) return; } catch {} await new Promise((r) => setTimeout(r, 100)); }
