@@ -75,6 +75,7 @@ const DEFAULT_SETTINGS = {
   },
 };
 
+const WORK_DAYS_FROM = '2026-11-23';   // 2026-12-01 (Pali): odpracované dni sa rátajú od ostrého štartu štatistík
 const DEMO_ROOMS = ['Ambulancia č. 1', 'Ambulancia č. 2', 'USG pracovisko'];
 const STATUS_TEXT = { waiting: 'Čaká', called: 'Vyvolaný', done: 'Ukončený', absent: 'Neprítomný' };
 
@@ -453,6 +454,7 @@ class Store extends EventEmitter {
     this.db.prepare("INSERT INTO settings (key, value) VALUES ('doctors', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(JSON.stringify({ day: clock.today(), byRoom }));
     log.info('Lekár v ambulancii', { room: room.name, userId });
+    this.syncAssigned();
     this.reopenRoom(room.id);
     this.changed('doctors');
     return { doctors: byRoom };
@@ -472,6 +474,7 @@ class Store extends EventEmitter {
     else byRoom[room.id] = n;
     this.db.prepare("INSERT INTO settings (key, value) VALUES ('nurses', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(JSON.stringify({ day: clock.today(), byRoom }));
+    this.syncAssigned();
     log.info('Sestra v ambulancii', { room: room.name, userId });
     this.changed('nurses');
     return { nurses: byRoom };
@@ -508,6 +511,7 @@ class Store extends EventEmitter {
           .run(JSON.stringify({ day: clock.today(), byRoom }));
       }
     }
+    this.syncAssigned();
     this.saveRoomsClosed(ids);
     log.info(closed ? 'Ambulancia dnes neordinuje' : 'Ambulancia dnes opäť ordinuje', { room: room.name, userId });
     this.changed('rooms');
@@ -1354,6 +1358,7 @@ class Store extends EventEmitter {
       printer: { enabled: s.printer.enabled, lastStatus: lp.status, lastMessage: lp.message, lastCheckedAt: lp.checkedAt },
       previousDayOpen: prev ? { day: prev.day, count: prev.n } : null,
       autoDone: this.autoDoneToday(day),
+      online: this.onlineFn ? this.onlineFn() : [],   // 2026-12-01 (Pali): kto je práve prihlásený (Sestra, nie Prehľad v mobile)
     };
   }
 
@@ -1637,6 +1642,89 @@ class Store extends EventEmitter {
       this.clearOldStaffNotes();
       this.changed('day');
     }
+  }
+
+  // ---------- 2026-12-01 (Pali): kto je prihlásený na ambulancii a koľko dní kto robil ----------
+  /**
+   * Kto je za kontom: lekár / sestra (osobné konto), iný personál (konto bez mena a bez ambulancie),
+   * konto ambulancie (spoločné, viazané na ambulanciu) alebo správca. roomId = ambulancia, kde je dnes zadaný(á), inak ambulancia konta.
+   */
+  personOf(u) {
+    if (!u) return null;
+    const find = (map, n) => { const k = Object.keys(map).find((id) => map[id] === n); return k != null ? Number(k) : null; };
+    if (u.doctorName) return { kind: 'doctor', name: u.doctorName, roomId: find(this.doctorsToday(), u.doctorName) ?? u.roomId ?? null };
+    if (u.nurseName) return { kind: 'nurse', name: u.nurseName, roomId: find(this.nursesToday(), u.nurseName) ?? u.roomId ?? null };
+    if (u.role === 'admin') return { kind: 'admin', name: u.username, roomId: u.roomId ?? null };
+    if (u.roomId != null) return { kind: 'room', name: u.username, roomId: u.roomId };
+    return { kind: 'staff', name: u.username, roomId: null };
+  }
+  /** Prihlásenie / práca osobným kontom → odpracovaný deň. Prehľad v mobile (pozeranie z domu) sa nepočíta, ani správca či konto ambulancie. */
+  markPresence(u, device) {
+    if (!u || /^Prehľad/i.test(device ?? u.device ?? '')) return;
+    const p = this.personOf(u);
+    if (!p || !['doctor', 'nurse', 'staff'].includes(p.kind)) return;
+    const day = clock.today(), key = `${day}|${p.kind}|${p.name}`;
+    this.seenToday = this.seenToday && this.seenToday.day === day ? this.seenToday : { day, keys: new Set() };
+    if (this.seenToday.keys.has(key)) return;
+    this.seenToday.keys.add(key);
+    this.db.prepare(`INSERT INTO staff_days (day, kind, name, src, room_id, first_at) VALUES (?, ?, ?, 'prihlasenie', ?, ?)
+      ON CONFLICT(day, kind, name, src) DO UPDATE SET room_id = COALESCE(staff_days.room_id, excluded.room_id)`).run(day, p.kind, p.name, p.roomId, clock.nowIso());
+  }
+  /** Lekári a sestry zadaní dnes pri ambulanciách → odpracovaný deň (prepis mena alebo zrušenie ho zas odoberie). */
+  syncAssigned() {
+    const day = clock.today(), now = clock.nowIso();
+    const keep = this.db.prepare("SELECT kind, name, first_at FROM staff_days WHERE day = ? AND src = 'ambulancia'").all(day);
+    const firstAt = new Map(keep.map((r) => [`${r.kind}|${r.name}`, r.first_at]));
+    tx(this.db, () => {
+      this.db.prepare("DELETE FROM staff_days WHERE day = ? AND src = 'ambulancia'").run(day);
+      const ins = this.db.prepare("INSERT OR IGNORE INTO staff_days (day, kind, name, src, room_id, first_at) VALUES (?, ?, ?, 'ambulancia', ?, ?)");
+      for (const [kind, map] of [['doctor', this.doctorsToday()], ['nurse', this.nursesToday()]]) {
+        for (const [rid, name] of Object.entries(map)) if (name) ins.run(day, kind, name, Number(rid), firstAt.get(`${kind}|${name}`) || now);
+      }
+    });
+  }
+  /**
+   * Odpracované dni za obdobie (od ostrého štartu 23. 11. 2026): deň sa počíta, keď bol človek v ten deň zadaný pri ambulancii,
+   * prihlásil sa osobným kontom (nie Prehľadom), alebo bol pri vyvolaní pacienta (lekár / sestra ambulancie).
+   */
+  workDays(from, to) {
+    const today = clock.today();
+    const okDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+    let f = okDay(from) ? from : today, t = okDay(to) ? to : today;
+    if (t > today) t = today;
+    if (f < WORK_DAYS_FROM) f = WORK_DAYS_FROM;
+    if (t < f) t = f;
+    const rooms = new Map(this.db.prepare('SELECT id, name FROM rooms').all().map((r) => [r.id, r.name]));
+    const people = new Map();
+    const get = (kind, name) => {
+      const k = `${kind}|${name}`;
+      if (!people.has(k)) people.set(k, { kind, name, days: new Set(), patientDays: new Set(), loginDays: new Set(), assignedDays: new Set(), rooms: new Set() });
+      return people.get(k);
+    };
+    for (const r of this.db.prepare('SELECT day, kind, name, src, room_id FROM staff_days WHERE day BETWEEN ? AND ?').all(f, t)) {
+      const p = get(r.kind, r.name);
+      p.days.add(r.day);
+      (r.src === 'prihlasenie' ? p.loginDays : p.assignedDays).add(r.day);
+      if (r.room_id != null && rooms.has(r.room_id)) p.rooms.add(rooms.get(r.room_id));
+    }
+    const evs = this.db.prepare(`SELECT DISTINCT t.day, e.doctor, e.nurse, e.room_id FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
+      WHERE t.day BETWEEN ? AND ? AND e.type IN ('call', 'recall') AND (e.doctor IS NOT NULL OR e.nurse IS NOT NULL)`).all(f, t);
+    for (const e of evs) {
+      for (const [kind, name] of [['doctor', e.doctor], ['nurse', e.nurse]]) {
+        if (!name) continue;
+        const p = get(kind, name);
+        p.days.add(e.day); p.patientDays.add(e.day);
+        if (e.room_id != null && rooms.has(e.room_id)) p.rooms.add(rooms.get(e.room_id));
+      }
+    }
+    const ORDER = { doctor: 0, nurse: 1, staff: 2 };
+    const list = [...people.values()].map((p) => {
+      const days = [...p.days].sort();
+      return { kind: p.kind, name: p.name, days: days.length, patientDays: p.patientDays.size, loginDays: p.loginDays.size, assignedDays: p.assignedDays.size,
+        firstDay: days[0] || null, lastDay: days[days.length - 1] || null, dates: days, rooms: [...p.rooms].sort((a, b) => a.localeCompare(b, 'sk')) };
+    }).sort((a, b) => (ORDER[a.kind] ?? 9) - (ORDER[b.kind] ?? 9) || b.days - a.days || a.name.localeCompare(b.name, 'sk'));
+    const allDays = new Set(list.flatMap((p) => p.dates));
+    return { from: f, to: t, since: WORK_DAYS_FROM, openDays: allDays.size, people: list };
   }
 
   changed(kind) { this.rev++; this.emit('change', kind); }

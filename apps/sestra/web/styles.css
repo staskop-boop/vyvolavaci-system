@@ -547,3 +547,9 @@ tr:has(.off-pill) td.code { color: #6b6b6b; }
 #tbl-called td.actions .acts .btn[data-act=stats-off], #tbl-called td.actions .acts .btn[data-act=stats-on] { grid-column: span 4; padding: 8px 6px; font-size: 14px; }
 #tbl-called td.actions .acts .btn[data-act=note], #tbl-called td.actions .acts .btn[data-act=move-room] { grid-column: span 6; }
 @media (max-width: 520px) { #tbl-called td.actions .acts .btn[data-act=stats-off], #tbl-called td.actions .acts .btn[data-act=stats-on] { grid-column: span 12; } }
+
+/* 2026-12-01: kto je prihlásený, odpracované dni */
+.online-title { margin: 18px 0 0; font-size: 16px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--red); }
+.online-person { display: inline-block; margin: 2px 16px 2px 0; }
+.on-mark { color: var(--ok); }
+.stats-table tr.grp-row th { text-align: left; background: var(--blush); color: var(--red); text-transform: uppercase; letter-spacing: 0.06em; font-size: 13px; }

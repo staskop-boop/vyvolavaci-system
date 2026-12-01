@@ -100,6 +100,17 @@ CREATE TABLE IF NOT EXISTS agent_alerts (
   text  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_agent_alerts_key ON agent_alerts(key, id);
+-- 2026-12-01 (Pali): odpracované dni personálu – kto bol v daný deň zadaný pri ambulancii (src 'ambulancia') alebo sa prihlásil
+-- osobným kontom (src 'prihlasenie'). Dni s pacientmi sa dopočítajú z ticket_events (lekár/sestra pri vyvolaní).
+CREATE TABLE IF NOT EXISTS staff_days (
+  day      TEXT NOT NULL,
+  kind     TEXT NOT NULL,
+  name     TEXT NOT NULL,
+  src      TEXT NOT NULL,
+  room_id  INTEGER,
+  first_at TEXT NOT NULL,
+  PRIMARY KEY (day, kind, name, src)
+);
 -- 2026-11-30 (Pali): príčina dňa s výrazným meškaním (napr. meškali vlaky) – takýto deň neskresľuje vyhodnotenie rozvrhu
 CREATE TABLE IF NOT EXISTS day_causes (
   day        TEXT PRIMARY KEY,

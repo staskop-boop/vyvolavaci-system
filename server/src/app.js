@@ -79,6 +79,7 @@ function createServer(opts = {}) {
     // Ochrana CSRF: zapisujúce volania len s JSON telom (prehliadač ho cudzej stránke bez CORS nepovolí).
     if (['POST', 'PUT', 'PATCH'].includes(req.method) && !req.is('application/json')) return res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Neplatná požiadavka.' } });
     req.user = u;
+    try { store.markPresence(u); } catch (e) { log.warn('Odpracovaný deň sa nepodarilo zapísať', { error: e.message }); }
     next();
   };
   const requireAdmin = (req, res, next) => requireStaff(req, res, () => {
@@ -148,6 +149,7 @@ function createServer(opts = {}) {
     const r = auth.login(req.body?.username || 'admin', req.body?.password, req.ip, req.body?.deviceLabel);
     if (r.error) return res.status(r.locked ? 429 : 401).json({ error: { code: r.locked ? 'RATE_LIMITED' : 'UNAUTHORIZED', message: r.error } });
     setCookie(req, res, r.token, config.sessionHours * 3600 * 14); // cookie žije dlhšie, platnosť stráži server
+    try { store.markPresence(auth.check(r.token)); } catch {}
     res.json({ user: r.user });
   });
   app.post('/api/auth/logout', (req, res) => {
@@ -210,6 +212,8 @@ function createServer(opts = {}) {
     if (req.user.nurseName) return res.json(store.doctorOwnStats(req.user.nurseName, from, to, 'nurse'));
     throw new AppError(403, 'FORBIDDEN', 'Prehľad je pre osobné konto lekára alebo sestry.');
   });
+  // 2026-12-01 (Pali): odpracované dni lekárov, sestier a ostatného personálu za obdobie (len správca)
+  app.get('/api/admin/work-days', requireAdmin, (req, res) => res.json(store.workDays(String(req.query.from || ''), String(req.query.to || ''))));
   app.get('/api/admin/stats', requireAdmin, (req, res) => res.json(store.doctorStats(String(req.query.from || ''), String(req.query.to || ''),
     ['doctor', 'nurse', 'room', 'type'].includes(req.query.groupBy) ? req.query.groupBy : 'doctor')));
   // Záloha databázy na stiahnutie (len správca) – používa sa pri presune na iný server (deploy/lokalny/prenos-udajov.sh).
@@ -369,20 +373,38 @@ function createServer(opts = {}) {
       if (channel === 'staff' && !auth.check(token)) { ws.close(4401, 'unauthorized'); return; }
       ws.channel = channel; ws.token = token; ws.alive = true;
       // obrazovka a tablet (kanál display) identifikátor nikdy nedostanú; kanál staff len prihlásený personál
-      ws.withNote = channel === 'staff' && seesNote(auth.check(token));
+      const su = channel === 'staff' ? auth.check(token) : null;
+      ws.withNote = channel === 'staff' && seesNote(su);
+      ws.since = new Date().toISOString();
       clients.add(ws);
+      if (su) { try { store.markPresence(su); } catch {} store.changed('online'); }
       if (dev) { ws.dev = dev; zar.on(dev); }
       ws.on('pong', () => { ws.alive = true; });
       ws.on('message', (m) => {
         ws.alive = true;
         try { if (JSON.parse(String(m)).type === 'ping') ws.send('{"type":"pong"}'); } catch {}
       });
-      const odpoj = () => { if (clients.delete(ws) && ws.dev) zar.off(ws.dev); };
+      const odpoj = () => { if (clients.delete(ws)) { if (ws.dev) zar.off(ws.dev); if (ws.channel === 'staff') store.changed('online'); } };
       ws.on('close', odpoj);
       ws.on('error', odpoj);
       sendState(ws);
     });
   });
+
+  /** 2026-12-01 (Pali): kto je práve prihlásený v aplikácii Sestra (otvorené spojenie). Prehľad v mobile sa neráta – to nie je práca na ambulancii. */
+  store.onlineFn = () => {
+    const seen = new Map();
+    for (const ws of clients) {
+      if (ws.channel !== 'staff' || ws.readyState !== 1) continue;
+      const u = auth.check(ws.token);
+      if (!u || /^Prehľad/i.test(u.device || '')) continue;
+      const p = store.personOf(u);
+      const k = `${u.id}|${u.device}`;
+      const prev = seen.get(k);
+      if (!prev || ws.since < prev.since) seen.set(k, { userId: u.id, username: u.username, kind: p.kind, name: p.name, roomId: p.roomId, device: u.device || 'Sestra', since: ws.since });
+    }
+    return [...seen.values()].sort((a, b) => a.since.localeCompare(b.since));
+  };
 
   function send(ws, obj) { if (ws.readyState === 1) ws.send(typeof obj === 'string' ? obj : JSON.stringify(obj)); }
   function sendState(ws) {
@@ -391,12 +413,14 @@ function createServer(opts = {}) {
   }
 
   // Zmeny zlučujeme (25 ms), aby sa pri dávke zmien neposielal stav viackrát.
-  let pending = null;
-  store.on('change', () => {
+  let pending = null, onlyOnline = true;
+  store.on('change', (kind) => {
+    if (kind !== 'online') onlyOnline = false;
     if (pending) return;
     pending = setTimeout(() => {
       pending = null;
-      const disp = JSON.stringify({ type: 'display.state', rev: store.rev, state: store.displayState() });
+      const skipDisplay = onlyOnline; onlyOnline = true;   // zmena prihlásených sa obrazovky a tabletu netýka
+      const disp = skipDisplay ? null : JSON.stringify({ type: 'display.state', rev: store.rev, state: store.displayState() });
       const staff = {};   // podľa seesNote(konto) – stav s identifikátormi alebo bez nich
       for (const ws of clients) {
         if (ws.channel === 'staff') {
@@ -405,7 +429,7 @@ function createServer(opts = {}) {
           const k = ws.withNote = seesNote(u);
           staff[k] = staff[k] || JSON.stringify({ type: 'staff.state', rev: store.rev, state: store.staffState({ withNote: k }) });
           send(ws, staff[k]);
-        } else send(ws, disp);
+        } else if (disp) send(ws, disp);
       }
     }, 25);
   });
@@ -418,7 +442,7 @@ function createServer(opts = {}) {
   const timers = [
     setInterval(() => {
       for (const ws of clients) {
-        if (!ws.alive) { ws.terminate(); if (clients.delete(ws) && ws.dev) zar.off(ws.dev); continue; }
+        if (!ws.alive) { ws.terminate(); if (clients.delete(ws)) { if (ws.dev) zar.off(ws.dev); if (ws.channel === 'staff') store.changed('online'); } continue; }
         ws.alive = false;
         try { ws.ping(); } catch {}
         send(ws, '{"type":"ping"}');

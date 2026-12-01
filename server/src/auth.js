@@ -146,7 +146,7 @@ class Auth {
   /** Overí token; posúva platnosť (kĺzavá expirácia). */
   check(token) {
     if (!token) return null;
-    const row = this.db.prepare(`SELECT s.token_hash, s.expires_at, s.last_seen_at, u.id, u.username, u.role, u.room_id, u.doctor_name, u.nurse_name FROM sessions s
+    const row = this.db.prepare(`SELECT s.token_hash, s.expires_at, s.last_seen_at, s.label, u.id, u.username, u.role, u.room_id, u.doctor_name, u.nurse_name FROM sessions s
       JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND u.active = 1`).get(sha(token));
     if (!row) return null;
     const now = clock.now();
@@ -155,7 +155,8 @@ class Auth {
       const exp = new Date(now.getTime() + config.sessionHours * 3600_000);
       this.db.prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?').run(now.toISOString(), exp.toISOString(), row.token_hash);
     }
-    return { id: row.id, username: row.username, role: row.role, roomId: row.room_id ?? null, doctorName: row.doctor_name || null, nurseName: (!row.doctor_name && row.nurse_name) || null };
+    return { id: row.id, username: row.username, role: row.role, roomId: row.room_id ?? null, doctorName: row.doctor_name || null, nurseName: (!row.doctor_name && row.nurse_name) || null,
+      device: row.label || '' };   // 2026-12-01: zariadenie (Sestra / Sestra (mobil) / Prehľad (mobil)) – pre zoznam prihlásených
   }
 
   // ---------- kontá personálu (v2.1: každá ambulancia má vlastné konto) ----------

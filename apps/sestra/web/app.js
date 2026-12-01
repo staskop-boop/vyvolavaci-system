@@ -4,6 +4,8 @@
   const { api, connect, esc, fmtTime, fmtDateTime, fmtDay, fmtWait, STATUS_TEXT, PRINT_TEXT } = window.AdNa;
 
   const $view = document.getElementById('view');
+  // 2026-12-01: zariadenie pri prihlásení – v zozname prihlásených sa ukáže, či je človek na počítači alebo v mobile
+  const DEVICE = window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 'Sestra (mobil)' : 'Sestra';
   const $topbar = document.getElementById('topbar');
   const $conn = document.getElementById('conn');
   const LS_ROOM = 'adna.sestra.defaultRoom';
@@ -275,7 +277,7 @@
       if (p1 !== p2) { err.textContent = 'Heslá sa nezhodujú.'; return; }
       try {
         await api('/api/setup', { body: { setupCode: f.querySelector('#code').value, password: p1 } });
-        await api('/api/auth/login', { body: { username: 'admin', password: p1, deviceLabel: 'Sestra' } });
+        await api('/api/auth/login', { body: { username: 'admin', password: p1, deviceLabel: DEVICE } });
         toast('Heslo bolo nastavené.', 'ok');
         boot();
       } catch (e2) { err.textContent = e2.message; }
@@ -304,7 +306,7 @@
       try {
         // meno konta bez diakritiky a veľkých písmen („Czetöová“ → czetoova), rovnako to robí server
         const un = f.querySelector('#un').value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
-        const r = await api('/api/auth/login', { body: { username: un, password: f.querySelector('#pw').value, deviceLabel: 'Sestra' } });
+        const r = await api('/api/auth/login', { body: { username: un, password: f.querySelector('#pw').value, deviceLabel: DEVICE } });
         lsSet(LS_USER, un);
         S.user = r.user;
         startApp();
@@ -1363,7 +1365,21 @@
       ${k(wd.length, 'čaká na lekára', oldest(wd, (t) => t.toDoctorAt))}
       ${k(c.filter((t) => t.stage === 'doctor').length, 'u lekára')}
       ${k(c.filter((t) => t.stage === 'final').length, 'u sestry na ukončení')}
-      ${k(ts.filter((t) => t.status === 'done').length, 'ukončených dnes')}</div>${liveRooms(w, c)}</section>`;
+      ${k(ts.filter((t) => t.status === 'done').length, 'ukončených dnes')}</div>${liveRooms(w, c)}${liveOnline()}</section>`;
+  }
+  /** 2026-12-01 (Pali): kto je práve prihlásený na ktorej ambulancii – sestry aj lekári (Prehľad v mobile sa nepočíta). */
+  function liveOnline() {
+    const st = S.staff || {}, on = st.online || [];
+    const KIND = { doctor: 'lekár', nurse: 'sestra', staff: 'personál', room: 'počítač ambulancie', admin: 'správca' };
+    const rooms = (st.rooms || []).filter((r) => r.active && !(st.roomsClosed || []).includes(r.id));
+    const groups = rooms.map((r) => ({ name: r.name, list: on.filter((o) => o.roomId === r.id) }));
+    const rest = on.filter((o) => !rooms.some((r) => r.id === o.roomId));
+    if (rest.length) groups.push({ name: 'Bez ambulancie', list: rest });
+    const who = (o) => `<span class="online-person"><span class="on-mark" aria-hidden="true">●</span> <b>${esc(o.kind === 'room' ? 'Konto ' + o.name : o.kind === 'admin' ? 'Správca (' + o.name + ')' : o.name)}</b>
+      <span class="hint">${esc(KIND[o.kind] || '')}${/mobil/i.test(o.device) ? ' · v mobile' : ''} · od ${fmtTime(o.since)}</span></span>`;
+    return `<h3 class="online-title" id="prihlaseni">Kto je prihlásený</h3><div class="stats-scroll"><table class="stats-table"><thead><tr><th>Ambulancia</th><th>Prihlásení teraz</th></tr></thead><tbody>
+      ${groups.map((g) => `<tr><td class="doc">${esc(g.name)}</td><td>${g.list.length ? g.list.map(who).join('') : '<span class="hint">Nikto nie je prihlásený.</span>'}</td></tr>`).join('')}</tbody></table></div>
+      <p class="hint">Prihlásení v aplikácii Sestra práve teraz (počítač v ambulancii alebo mobil). Prehľad v mobile sa nepočíta.</p>`;
   }
   /** 2026-11-24 (Pali): ktorá ambulancia je práve ako zaplnená a aké má aktuálne meškanie oproti termínom. */
   function liveRooms(w, c) {
@@ -1524,7 +1540,7 @@
     if (!S.statsFrom) { const d = new Date(today + 'T12:00:00'); d.setDate(d.getDate() - 29); S.statsFrom = isoDay(d); }
     $view.innerHTML = `<div class="stack">
       <section class="card stack"><div class="section-title"><h2>Štatistiky</h2><span class="hint">Vidí len správca</span></div>
-        <div class="row" role="group" aria-label="Zobraziť podľa" style="gap:8px;flex-wrap:wrap">${[['doctor', 'Lekári'], ['nurse', 'Sestry'], ['room', 'Ambulancie'], ['type', 'Výkony']].map(([k, l]) =>
+        <div class="row" role="group" aria-label="Zobraziť podľa" style="gap:8px;flex-wrap:wrap">${[['doctor', 'Lekári'], ['nurse', 'Sestry'], ['room', 'Ambulancie'], ['type', 'Výkony'], ['days', 'Odpracované dni']].map(([k, l]) =>
           `<button class="btn btn-sm ${(S.statsGroup || 'doctor') === k ? 'btn-primary' : ''}" type="button" data-group="${k}">${l}</button>`).join('')}</div>
         <form class="stats-filter" id="stats-form">
           <div class="field"><label for="st-from">Od</label><input type="date" id="st-from" value="${esc(S.statsFrom)}" max="${esc(today)}"></div>
@@ -1554,6 +1570,7 @@
     const grp = S.statsGroup || 'doctor';
     const live = S.statsTo >= today;
     const key = `${S.statsFrom}|${S.statsTo}|${grp}`;
+    if (grp === 'days') return loadWorkDays(silent, live, key);
     let r;
     try { r = await api(`/api/admin/stats?from=${encodeURIComponent(S.statsFrom)}&to=${encodeURIComponent(S.statsTo)}&groupBy=${grp}`); }
     catch (e) { if (silent) return; handleError(e); const o = document.getElementById('stats-out'); if (o) o.innerHTML = `<div class="alert alert-danger"><div class="grow">${esc(e.message)}</div></div>`; return; }
@@ -1622,6 +1639,37 @@
           Vyšetrenie = od vyvolania po „Ukončený“. <b>Zabudnuté ukončenie</b> = pacient ostal neukončený a server ho po 2 h ukončil sám (sestre, ak ostal u nej alebo na ukončení; lekárovi, ak ho neposlal na ukončenie) – do časov sa nepočíta. Lekár sa berie z ambulancie, ktorú sestra mala v čase vyvolania nastavenú.
           ${r.doctorDataSince ? `Lekári sa ukladajú od ${esc(fmtDay(r.doctorDataSince))}; staršie vyvolania sú v riadku „Lekár nebol zadaný“.` : 'Pri vyvolaniach zatiaľ nebol zadaný lekár – nastavte ho v Zozname tlačidlom Lekár.'}</p>
       </section></div>`;
+  }
+
+  /** 2026-12-01 (Pali): koľko dní kto robil – lekári, sestry a ostatný personál (od 23. 11. 2026). */
+  async function loadWorkDays(silent, live, key) {
+    let r;
+    try { r = await api(`/api/admin/work-days?from=${encodeURIComponent(S.statsFrom)}&to=${encodeURIComponent(S.statsTo)}`); }
+    catch (e) { if (silent) return; handleError(e); const o = document.getElementById('stats-out'); if (o) o.innerHTML = `<div class="alert alert-danger"><div class="grow">⚠ ${esc(e.message)}</div></div>`; return; }
+    const out = document.getElementById('stats-out');
+    if (S.view !== 'stats' || !out || key !== `${S.statsFrom}|${S.statsTo}|${S.statsGroup || 'doctor'}`) return;
+    const head = live ? `<p class="hint live-stamp" id="live-stamp">● Aktualizované ${esc(clock())} – obnovuje sa automaticky</p>${liveNow()}` : '';
+    const range = r.from === r.to ? fmtDay(r.from) : `${fmtDay(r.from)} – ${fmtDay(r.to)}`;
+    if (!r.people.length) { out.innerHTML = `<div class="stack">${head}<section class="card"><div class="empty">V období ${esc(range)} nikto nepracoval (nikto nebol zadaný ani prihlásený).</div></section></div>`; return; }
+    const G = [['doctor', 'Lekári'], ['nurse', 'Sestry'], ['staff', 'Ostatný personál']];
+    const rows = G.map(([k, l]) => {
+      const xs = r.people.filter((p) => p.kind === k);
+      if (!xs.length) return '';
+      return `<tr class="grp-row"><th colspan="6">${l} <span class="hint">(${xs.length})</span></th></tr>` + xs.map((p) => `<tr><td class="doc">${esc(p.name)}</td>
+        <td class="num"><b>${p.days}</b></td><td class="num">${p.patientDays}</td><td class="num">${p.assignedDays}</td><td class="num">${p.loginDays}</td>
+        <td>${esc(p.rooms.join(', ') || '–')}<div class="hint">${p.firstDay === p.lastDay ? esc(fmtDay(p.firstDay)) : `${esc(fmtDay(p.firstDay))} – ${esc(fmtDay(p.lastDay))}`}</div></td></tr>`).join('');
+    }).join('');
+    out.innerHTML = `<div class="stack">${head}
+      <section class="stats-kpis">
+        <div class="stats-kpi"><b>${r.openDays}</b><span>dní, keď sa v ambulancii pracovalo (${esc(range)})</span></div>
+        ${G.map(([k, l]) => { const xs = r.people.filter((p) => p.kind === k); return xs.length ? `<div class="stats-kpi"><b>${xs.reduce((a, p) => a + p.days, 0)}</b><span>odpracovaných dní spolu – ${l.toLowerCase()} (${xs.length})</span></div>` : ''; }).join('')}
+      </section>
+      <section class="card"><h2>Odpracované dni</h2><div class="stats-scroll"><table class="stats-table"><thead><tr>
+        <th>Meno</th><th class="num">Odpracované dni</th><th class="num">Dni s pacientmi</th><th class="num">Zadaný(á) pri ambulancii</th><th class="num">Prihlásený(á)</th><th>Ambulancia · obdobie</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+        <p class="hint">Deň sa počíta, keď bol človek v ten deň zadaný pri ambulancii (lekár / sestra), prihlásil sa vlastným kontom v aplikácii Sestra, alebo bol pri vyvolaní pacienta.
+          Dni s pacientmi = mal aspoň jedného vyvolaného pacienta. Prihlásenia sa zaznamenávajú od 1. 12. 2026, ostatné od ostrého štartu 23. 11. 2026.
+          Spoločné kontá ambulancií a správca sa ako osoby nepočítajú; Prehľad v mobile sa nepočíta.</p></section></div>`;
   }
 
   // ---------- služby a návrhy agentov (2026-11-30, Pali) ----------
