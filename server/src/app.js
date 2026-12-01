@@ -1,6 +1,7 @@
 'use strict';
 const http = require('node:http');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const express = require('express');
 // identifikátor spustenia servera – po aktualizácii (reštarte) sa zmení a obrazovka v čakárni sa sama obnoví
@@ -122,6 +123,24 @@ function createServer(opts = {}) {
     const r = database.prepare("SELECT value FROM settings WHERE key LIKE 'obnovaHesla:%' ORDER BY rowid DESC LIMIT 1").get();
     let posledna = null; try { posledna = r ? JSON.parse(r.value).at : null; } catch {}
     res.json({ publicKey: obnova.k.publicKey, fingerprint: obnova.k.fingerprint, posledna });
+  });
+  // 2026-12-01 (Pali): manažérsky dashboard manazer.adna.sk číta Prehľad dňa (len čítanie, bez osobných údajov pacientov).
+  // Overenie kľúčom: v repozitári je len SHA-256 kľúča (server/src/manazer-kluc.json alebo ADNA_MANAZER_KLUC_SHA256),
+  // samotný kľúč pozná iba server manazer.adna.sk.
+  const manazerHashes = () => {
+    const out = String(process.env.ADNA_MANAZER_KLUC_SHA256 || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+    try { out.push(...(require('./manazer-kluc.json').sha256 || []).map((x) => String(x).toLowerCase())); } catch {}
+    return out.filter((x) => /^[0-9a-f]{64}$/.test(x));
+  };
+  const manazerOk = (req) => {
+    const m = /^Bearer\s+(\S{20,200})$/.exec(String(req.headers.authorization || ''));
+    if (!m) return false;
+    const got = crypto.createHash('sha256').update(m[1]).digest();
+    return manazerHashes().some((x) => crypto.timingSafeEqual(Buffer.from(x, 'hex'), got));
+  };
+  app.get('/api/manazer/den', rateLimiter(60), (req, res) => {
+    if (!manazerOk(req)) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Neplatný kľúč manažérskeho prehľadu.' } });
+    res.json(store.manazerPrehlad(req.query.day ? String(req.query.day) : null, req.query.trend ?? 14));
   });
   app.get('/api/public/config', (req, res) => res.json(store.publicConfig()));
   app.get('/api/display/state', (req, res) => res.json(store.displayState()));

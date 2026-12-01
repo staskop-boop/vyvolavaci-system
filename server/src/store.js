@@ -1580,6 +1580,62 @@ class Store extends EventEmitter {
   }
 
   /**
+   * 2026-12-01 (Pali): údaje pre manažérsky dashboard manazer.adna.sk (Prehľad dňa) – len čítanie, bez osobných údajov
+   * pacientov (žiadne identifikátory ani poznámky, len počty a časy). Deň `day`, priebeh po hodinách, pri dnešku aj
+   * „práve teraz“, a vývoj za posledných `trend` dní (čiarový graf).
+   */
+  manazerPrehlad(day, trend = 14) {
+    const today = clock.today();
+    day = day || today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day)) || day > today) throw bad('Neplatný deň.');
+    trend = Math.max(0, Math.min(62, Number(trend) || 0));
+    const doctors = this.doctorStats(day, day, 'doctor');
+    const rooms = this.doctorStats(day, day, 'room');
+    const types = this.doctorStats(day, day, 'type');
+    const pick = (d) => ({ name: d.doctor, patients: d.patients, done: d.done, absent: d.absent, open: d.open, avgWait: d.avgWait, maxWait: d.maxWait,
+      planned: d.planned, avgDelay: d.avgDelay, maxDelay: d.maxDelay, onTime: d.onTime, late15: d.late15, avgExam: d.avgExam,
+      avgNurse: d.avgNurse, avgDoctorWait: d.avgDoctorWait, avgDoctor: d.avgDoctor, docLate15: d.docLate15, forgot: d.forgot });
+    // priebeh dňa po hodinách (miestny čas): príchody, vyvolania (vstup do ambulancie), ukončení
+    const hourFmt = new Intl.DateTimeFormat('sk-SK', { timeZone: 'Europe/Bratislava', hour: '2-digit', hourCycle: 'h23' });
+    const hourOf = (iso) => (iso ? Number(hourFmt.format(new Date(iso))) : null);
+    const hours = new Map();
+    const h = (n) => { if (!hours.has(n)) hours.set(n, { hour: n, arrived: 0, called: 0, done: 0 }); return hours.get(n); };
+    for (const t of this.db.prepare("SELECT created_at, finished_at, status FROM tickets WHERE day = ? AND status != 'cancelled'").all(day)) {
+      const a = hourOf(t.created_at); if (a != null) h(a).arrived++;
+      if (t.status === 'done' && t.finished_at) { const f = hourOf(t.finished_at); if (f != null) h(f).done++; }
+    }
+    for (const e of this.db.prepare(`SELECT MIN(e.at) AS at FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
+      WHERE t.day = ? AND e.type = 'call' GROUP BY e.ticket_id`).all(day)) { const c = hourOf(e.at); if (c != null) h(c).called++; }
+    const hourly = [...hours.values()].sort((a, b) => a.hour - b.hour);
+    let live = null;
+    if (day === today) {
+      const st = { waitingNurse: 0, waitingDoctor: 0, atNurse: 0, atDoctor: 0, atFinal: 0 };
+      for (const r of this.db.prepare("SELECT status, COALESCE(stage, 'nurse') AS stage, COUNT(*) AS n FROM tickets WHERE day = ? AND status IN ('waiting','called') GROUP BY status, stage").all(day)) {
+        if (r.status === 'waiting') { if (r.stage === 'doctor') st.waitingDoctor += r.n; else st.waitingNurse += r.n; }
+        else if (r.stage === 'doctor') st.atDoctor += r.n; else if (r.stage === 'final') st.atFinal += r.n; else st.atNurse += r.n;
+      }
+      const oldest = this.db.prepare("SELECT MIN(created_at) AS at FROM tickets WHERE day = ? AND status = 'waiting'").get(day).at;
+      const ds = this.displayState();
+      live = { serverTime: clock.nowIso(), counts: this.counts(day), ...st,
+        longestWaitMin: oldest ? Math.max(0, Math.round((Date.now() - Date.parse(oldest)) / 60000)) : null,
+        clinicDelayMinutes: ds.clinicDelayMinutes, dayEnded: !!ds.dayEnd,
+        rooms: ds.rooms.map((r) => ({ name: r.name, doctor: r.doctorName, nurse: r.nurseName, closed: r.closedToday, busy: !!r.current,
+          stage: r.currentStage, delayMinutes: r.reported ? r.reported.minutes : r.lastCallDelayMinutes, doctorQueue: r.doctorQueue.length })) };
+    }
+    const trendDays = [];
+    for (let i = trend; i >= 1; i--) {
+      const d = new Date(Date.parse(day + 'T12:00:00Z') - i * 86400000).toISOString().slice(0, 10);
+      const t = this.doctorStats(d, d, 'room').total;
+      if (t.patients) trendDays.push({ day: d, patients: t.patients, done: t.done, avgWait: t.avgWait, avgDelay: t.avgDelay, avgExam: t.avgExam });
+    }
+    { const t = rooms.total; trendDays.push({ day, patients: t.patients, done: t.done, avgWait: t.avgWait, avgDelay: t.avgDelay, avgExam: t.avgExam }); }
+    return { day, today, generatedAt: clock.nowIso(), total: pick(rooms.total),
+      doctors: doctors.doctors.map(pick), nurseOnly: doctors.nurseOnly, rooms: rooms.doctors.map(pick),
+      types: types.doctors.map((d) => ({ name: d.doctor, patients: d.patients, done: d.done, avgExam: d.avgExam })),
+      hourly, live, trend: trendDays };
+  }
+
+  /**
    * Prehľad jednej osoby: súhrn za obdobie a po dňoch (osobné konto lekára, od 2026-11-24 aj sestry).
    * Počítajú sa len pacienti, ktorých táto osoba sama vybavila – keď sa počas dňa v ambulancii vystriedajú lekári
    * (sestry), každý má svoje čísla. Celý deň (všetci spolu) je v `clinic`.
