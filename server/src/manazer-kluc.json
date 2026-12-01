@@ -1,0 +1,4 @@
+{
+  "_poznamka": "SHA-256 kľúča, ktorým sa manazer.adna.sk prihlasuje na /api/manazer/den. Samotný kľúč tu nie je – vypíše ho nasadenie Manažéra (krok Kľúč pre vyvolávací systém).",
+  "sha256": ["73f2889492c1b2593b679371b47e69c31ce1784b874d6ab061a2f8af5d45cc44"]
+}
