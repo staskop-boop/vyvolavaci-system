@@ -1,0 +1,70 @@
+# 2026-12-01 (Pali): rozhodnutia z Teams (@Agenti) sa realizujú ako úlohy – bez tokenov a hesiel.
+# Každých 10 minút sa workflow spýta servera vyvolavaci.adna.sk na ďalšiu úlohu. Preukáže sa podpísaným tokenom GitHub Actions
+# (OIDC, publikum „adna-ulohy“) – server overí podpis GitHubu, repozitár, tento súbor a vetvu main (server/src/ulohy.js).
+# Server vráti len zadanie (žiadne tajomstvá) a workflow z neho založí GitHub issue so štítkom „uloha-z-teams“ a číslo nahlási
+# serveru. Issue raz za hodinu naprogramuje naplánovaná úloha v Claude
+# (Pali, 2026-12-01) – kľúč Anthropic neopúšťa server. Pri chybe workflow nahlási dôvod (server ho pošle do Teams).
+name: Úloha z Teams
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+concurrency:
+  group: uloha-z-teams
+  cancel-in-progress: false
+
+jobs:
+  uloha:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      SERVER: https://vyvolavaci.adna.sk
+    steps:
+      - name: Vyzdvihnúť úlohu zo servera
+        id: uloha
+        run: |
+          set -e
+          oidc() { curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=adna-ulohy" | jq -r .value; }
+          declare -f oidc > /tmp/oidc.sh
+          R=$(curl -sS -m 30 -X POST -H "Authorization: Bearer $(oidc)" -H 'Content-Type: application/json' -d '{}' "$SERVER/api/ci/ulohy/vyzdvihni")
+          ID=$(echo "$R" | jq -r '.uloha.id // empty')
+          if [ -z "$ID" ]; then echo "Žiadna úloha. $(echo "$R" | jq -r '.chyba // .error.message // empty')"; exit 0; fi
+          echo "$R" | jq -r .uloha.nazov > /tmp/nazov.txt
+          echo "$R" | jq -r .uloha.popis > /tmp/popis.txt
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+          ISSUE=$(gh api "repos/$REPO/issues" -f title="$(cat /tmp/nazov.txt)" -f body="$(cat /tmp/popis.txt)
+
+          ---
+          Rozhodnutie z Teams (kanál Návrhy agentov), úloha servera č. $ID. Spracúva workflow Úloha z Teams: ${{ github.server_url }}/$REPO/actions/runs/${{ github.run_id }}" \
+            -f "labels[]=uloha-z-teams" -f "labels[]=spracovava-sa" --jq .number)
+          echo "issue=$ISSUE" >> "$GITHUB_OUTPUT"
+          curl -fsS -m 30 -X POST -H "Authorization: Bearer $(oidc)" -H 'Content-Type: application/json' -d "{\"issue\":$ISSUE}" "$SERVER/api/ci/ulohy/$ID" >/dev/null
+
+      - name: Neúspech – nahlásiť dôvod
+        if: failure() && steps.uloha.outputs.id
+        env:
+          ID: ${{ steps.uloha.outputs.id }}
+          ISSUE: ${{ steps.uloha.outputs.issue }}
+        run: |
+          DOVOD=$(cat /tmp/dovod.txt 2>/dev/null || echo "Beh workflowu zlyhal.")
+          if [ -n "$ISSUE" ]; then
+            gh api "repos/$REPO/issues/$ISSUE/comments" -f body="⚠ Úlohu sa nepodarilo zrealizovať, nič sa nezlúčilo ani nenasadilo.
+
+          $DOVOD
+
+          Beh: ${{ github.server_url }}/$REPO/actions/runs/${{ github.run_id }}" >/dev/null || true
+            gh api "repos/$REPO/issues/$ISSUE/labels" -f "labels[]=nevyslo" >/dev/null || true
+            gh api -X DELETE "repos/$REPO/issues/$ISSUE/labels/spracovava-sa" >/dev/null || true
+            gh api -X PATCH "repos/$REPO/issues/$ISSUE" -f state=closed >/dev/null || true
+          fi
+          . /tmp/oidc.sh
+          jq -n --arg d "$DOVOD" '{stav:"nevyslo",dovod:$d}' > /tmp/hlasenie.json
+          curl -fsS -m 30 -X POST -H "Authorization: Bearer $(oidc)" -H 'Content-Type: application/json' -d @/tmp/hlasenie.json "$SERVER/api/ci/ulohy/$ID" >/dev/null

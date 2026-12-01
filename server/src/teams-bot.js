@@ -8,13 +8,18 @@
  * nestihne, server odpovie „premýšľam“ a celú odpoveď pošle o chvíľu cez Workflows (adresa z týždenného zhrnutia).
  *
  * Claude dostane len súhrnné čísla (služby, plánované a skutočné časy, posledné vyhodnotenie agentov) – nikdy identifikátory,
- * typy konkrétnych pacientov ani nič o konkrétnej návšteve. Agent nič nemení – návrhy sa potvrdzujú v Sestre.
+ * typy konkrétnych pacientov ani nič o konkrétnej návšteve.
+ *
+ * 2026-12-01 (Pali): rozhodnutia z chatu sa realizujú – zmenu plánovaného času služby urobí server hneď, ostatné ide ako úloha
+ * do GitHubu a po zelených testoch sa sama nasadí (pozri ulohy.js). Agent si pamätá posledné správy vo vlákne, aby stačilo
+ * odpovedať „@Agenti áno, urob to“ na jeho návrh.
  */
 const crypto = require('node:crypto');
 const clock = require('./clock');
 const log = require('./log');
 const agenti = require('./agenti');
 const dozor = require('./dozor');
+const ulohy = require('./ulohy');
 
 const MODEL = 'claude-opus-5-5';
 const LIMIT_ZA_HODINU = 30;
@@ -32,7 +37,7 @@ const apiKey = (c) => c.apiKey || process.env.ANTHROPIC_API_KEY || '';
 /** Stav pre správcu – tajomstvá späť neposielame. */
 function stav(db) {
   const c = cfg(db);
-  return { token: !!c.token, apiKey: !!apiKey(c), apiKeyEnd: c.apiKey ? c.apiKey.slice(-4) : null, lastAt: c.lastAt || null, lastOk: c.lastOk ?? null,
+  return { token: !!c.token, apiKey: !!apiKey(c), apiKeyEnd: c.apiKey ? c.apiKey.slice(-4) : null, githubRepo: ulohy.REPO, lastAt: c.lastAt || null, lastOk: c.lastOk ?? null,
     lastError: c.lastError || null, questions: c.questions || 0 };
 }
 
@@ -95,6 +100,7 @@ function kontext(store) {
     dnesneUpozorneniaDozoru: dozor.upozornenia(store.db, today).map((u) => ({ kedy: u.at, nazov: u.title })),
     dniSMeskanimAPricinou: agenti.pricinyDni(store.db, from, today).map((p) => ({ den: p.day, pricina: p.label, poznamka: p.note || undefined })),
     harmonogram: agenti.prehlad(store.db).schedule + ' Otázky v Teams (@Agenti) kedykoľvek.',
+    ulohyZTeams: ulohy.zoznam(store.db, 10, { bezMien: true }).map((u) => ({ kedy: u.kedy, druh: u.druh, nazov: u.nazov, cislo: u.issue || undefined, stav: u.stavText })),
   };
 }
 
@@ -119,6 +125,26 @@ const NASTROJ = {
     do: { type: 'string', description: 'Koniec obdobia YYYY-MM-DD (vrátane). Pre jeden deň rovnaký ako od.' },
     clenenie: { type: 'string', enum: Object.keys(SKUPINY), description: 'Podľa čoho rozdeliť čísla.' },
   }, required: ['od', 'do', 'clenenie'] },
+};
+const NASTROJ_SLUZBA = {
+  name: 'zmen_cas_sluzby',
+  description: 'Zmení plánovaný čas služby (celý priechod pacienta) – platí hneď, rovnako ako tlačidlo Použiť v Sestre. '
+    + 'Použi LEN keď človek v správe jasne rozhodol alebo dal pokyn (napr. „zmeň AVF na 40 minút“, „áno, predĺž to“ na tvoj návrh), nie pri otázke či úvahe.',
+  input_schema: { type: 'object', properties: {
+    sluzba: { type: 'string', description: 'Názov služby presne ako v nastaveneSluzby.' },
+    minut: { type: 'integer', minimum: 5, maximum: 240, description: 'Nový plánovaný čas v minútach.' },
+  }, required: ['sluzba', 'minut'] },
+};
+const NASTROJ_ULOHA = {
+  name: 'zapis_ulohu',
+  description: 'Zapíše rozhodnutie z chatu ako úlohu pre vývoj systému AdNa (oprava, nová funkcia, zmena správania Sestry, TV, tabletu, štatistík, agentov…). '
+    + 'Úloha sa automaticky naprogramuje (Claude, zvyčajne do hodiny), otestuje, zlúči a nasadí na server, výsledok príde do tohto kanála. '
+    + 'Použi LEN pri jasnom rozhodnutí alebo pokyne človeka, nie pri otázke či úvahe. Zmenu času služby nerob úlohou – na to je zmen_cas_sluzby.',
+  input_schema: { type: 'object', properties: {
+    nazov: { type: 'string', description: 'Krátky názov úlohy po slovensky (do 80 znakov), napr. „Sestra: upozornenie na pacienta čakajúceho nad 30 min“.' },
+    popis: { type: 'string', description: 'Čo presne sa má zmeniť, kde, prečo (rozhodnutie z chatu) a ako spoznáme, že je hotovo. Po slovensky, vecne. '
+      + 'Bez mien ľudí a bez akýchkoľvek údajov o pacientoch – repozitár je verejný.' },
+  }, required: ['nazov', 'popis'] },
 };
 const OD_DATA = '2026-11-23';
 function statistiky(store, inp) {
@@ -162,12 +188,40 @@ Pravidlá:
 - Na čísla za konkrétny deň (dnes, včera, dátum), týždeň, mesiac, obdobie alebo podľa lekára, sestry, ambulancie či služby vždy použi nástroj statistiky – máš prístup ku všetkým štatistikám od 23. 11. 2026. Dnešný dátum je v údajoch (dnes).
 - Odpovedaj len z priložených údajov a z výsledkov nástroja. Ak údaje na odpoveď nestačia (napr. málo návštev), povedz to a čo treba, aby stačili.
 - Plánovaný čas služby = celý priechod pacienta: od vstupu k sestre cez lekára späť k sestre po ukončenie. Porovnávaj ho s mediánom celej návštevy.
-- Nič v systéme nemeníš. Ak navrhuješ zmenu, napíš, že ju Pali potvrdí v Sestre na karte Služby a návrhy.
+- Rozhodnutia z chatu realizuješ: keď človek v správe JASNE rozhodne alebo dá pokyn (napr. „rozhodli sme…“, „urob…“, „zmeň…“, „oprav…“, alebo „áno“ na tvoj
+  predchádzajúci návrh v tomto vlákne), zrealizuj ho – zmenu plánovaného času služby nástrojom zmen_cas_sluzby, všetko ostatné v systéme nástrojom zapis_ulohu.
+  Potom stručne potvrď, čo si urobil (pri úlohe jej číslo a že výsledok príde do kanála po nasadení).
+- Pri otázke, úvahe alebo nejasnom pokyne nič nemeň – navrhni a opýtaj sa, či to máš urobiť (stačí odpovedať „@Agenti áno“). Pri nejasnosti sa radšej opýtaj.
+- Nikdy nezapisuj úlohy, ktoré by pracovali s menami či údajmi pacientov, mazali údaje, menili heslá a kontá alebo oslabili bezpečnosť – vysvetli,
+  že to musí urobiť Pali sám v Sestre. Stav zapísaných úloh máš v ulohyZTeams.
 - Na otázky o sebe a o agentoch (ktorí sú, čo robia, kedy vyhodnocujú) odpovedaj z polí agenti a harmonogram – vymenuj hlavného agenta a pomocných agentov s jednou vetou o každom.
 - Pri dňoch s výrazným meškaním rozlišuj, či pacienti prišli neskoro (vonkajšia príčina, napr. vlaky) alebo čakali po príchode (ambulancia) – vychádzaj zo zistení agenta dní a zo zapísaných príčin. Príčinu zapisuje Pali v Sestre (Služby a návrhy).
 - Nemáš údaje o konkrétnych pacientoch a nepýtaj sa na ne.`;
 
-async function spytajSaClaude(store, q, { createImpl } = {}) {
+// ---------- pamäť vlákna (aby „@Agenti áno“ nadviazalo na návrh agenta) ----------
+const HISTORIA_SPRAV = 6, HISTORIA_HODIN = 48, HISTORIA_VLAKIEN = 30;
+function historia(db) {
+  const r = db.prepare("SELECT value FROM settings WHERE key = 'teamsHistoria'").get();
+  try { return r ? JSON.parse(r.value) : {}; } catch { return {}; }
+}
+function pridajDoHistorie(db, vlakno, q, a) {
+  const h = historia(db);
+  const hranica = new Date(Date.parse(clock.nowIso()) - HISTORIA_HODIN * 3600_000).toISOString();
+  const z = (h[vlakno] || []).filter((x) => x.at > hranica);
+  z.push({ at: clock.nowIso(), q: q.slice(0, 1500), a: String(a).slice(0, 2500) });
+  h[vlakno] = z.slice(-HISTORIA_SPRAV);
+  const kluce = Object.keys(h).filter((k) => h[k].length && h[k][h[k].length - 1].at > hranica)
+    .sort((x, y) => (h[y][h[y].length - 1].at < h[x][h[x].length - 1].at ? -1 : 1)).slice(0, HISTORIA_VLAKIEN);
+  const out = {}; for (const k of kluce) out[k] = h[k];
+  db.prepare("INSERT INTO settings (key, value) VALUES ('teamsHistoria', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(out));
+}
+function predosle(db, vlakno) {
+  const hranica = new Date(Date.parse(clock.nowIso()) - HISTORIA_HODIN * 3600_000).toISOString();
+  return (historia(db)[vlakno] || []).filter((x) => x.at > hranica);
+}
+const vlaknoZ = (body) => (body && body.conversation && body.conversation.id ? String(body.conversation.id).slice(0, 300) : null);
+
+async function spytajSaClaude(store, q, { createImpl, fetchImpl, kto, vlakno = null } = {}) {
   const c = cfg(store.db);
   const key = apiKey(c);
   if (!key) return { ok: false, text: '⚠ Agentom chýba kľúč Anthropic – správca ho vloží v Sestre (Služby a návrhy → Otázky v Teams).' };
@@ -177,8 +231,16 @@ async function spytajSaClaude(store, q, { createImpl } = {}) {
     output_config: { effort: 'low' },
     betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
     system: SYSTEM,
-    tools: [NASTROJ],
-    messages: [{ role: 'user', content: `Údaje zo systému (JSON):\n${data}\n\nOtázka: ${q}` }],
+    tools: [NASTROJ, NASTROJ_SLUZBA, NASTROJ_ULOHA],
+    messages: [
+      ...(vlakno ? predosle(store.db, vlakno) : []).flatMap((x) => [{ role: 'user', content: `Otázka: ${x.q}` }, { role: 'assistant', content: x.a }]),
+      { role: 'user', content: `Údaje zo systému (JSON):\n${data}\n\nOtázka: ${q}` }],
+  };
+  const nastroj = async (b) => {
+    if (b.name === 'statistiky') return statistiky(store, b.input);
+    if (b.name === 'zmen_cas_sluzby') { const r = ulohy.zmenSluzbu(store, b.input, { kto }); if (r.ok) log.info('Teams: rozhodnutie – zmena času služby', { sluzba: r.sluzba, minut: r.teraz }); return r; }
+    if (b.name === 'zapis_ulohu') return ulohy.zapis(store, b.input, { kto });
+    return { chyba: 'Neznámy nástroj.' };
   };
   try {
     let create = createImpl;
@@ -189,15 +251,17 @@ async function spytajSaClaude(store, q, { createImpl } = {}) {
     }
     let r = await create(params);
     for (let kolo = 0; r.stop_reason === 'tool_use' && kolo < 5; kolo++) {
-      const vysledky = (r.content || []).filter((b) => b.type === 'tool_use').map((b) => {
-        let out; try { out = b.name === 'statistiky' ? statistiky(store, b.input) : { chyba: 'Neznámy nástroj.' }; } catch (e) { out = { chyba: e.message }; }
-        return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out) };
-      });
+      const vysledky = [];
+      for (const b of (r.content || []).filter((x) => x.type === 'tool_use')) {
+        let out; try { out = await nastroj(b); } catch (e) { out = { chyba: e.message }; }
+        vysledky.push({ type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out) });
+      }
       params.messages.push({ role: 'assistant', content: r.content }, { role: 'user', content: vysledky });
       r = await create(params);
     }
     if (r.stop_reason === 'refusal') return { ok: false, text: '⚠ Na túto otázku agent neodpovie. Skúste ju položiť inak.' };
     const text = (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+    if (text && vlakno) { try { pridajDoHistorie(store.db, vlakno, q, text); } catch (e) { log.warn('Teams: pamäť vlákna sa neuložila', { error: e.message }); } }
     return text ? { ok: true, text } : { ok: false, text: '⚠ Agent nevrátil odpoveď. Skúste to znova.' };
   } catch (e) {
     const st = e && e.status;
@@ -217,7 +281,7 @@ async function spracuj(store, rawBody, authHeader, body, opts = {}) {
   if (!c.token) return { status: 403, json: { type: 'message', text: '⚠ Otázky v Teams nie sú v systéme AdNa zapnuté.' } };
   if (!overPodpis(c.token, rawBody, authHeader)) { log.warn('Teams: neplatný podpis správy'); return { status: 401, json: { type: 'message', text: '⚠ Neplatný podpis.' } }; }
   const q = otazka(body);
-  if (!q) return { status: 200, json: { type: 'message', text: 'Som hlavný agent AdNa. Opýtaj sa ma napr.: „Ktorá služba najviac prekračuje plánovaný čas?“ alebo „Prečo navrhuješ predĺženie?“' } };
+  if (!q) return { status: 200, json: { type: 'message', text: 'Som hlavný agent AdNa. Opýtaj sa ma napr.: „Ktorá služba najviac prekračuje plánovaný čas?“ – alebo mi napíš rozhodnutie, napr. „Zmeň AVF na 40 minút“ či „Rozhodli sme: v Sestre zvýrazniť pacienta, ktorý čaká nad 30 minút“, a zrealizujem ho.' } };
   // obmedzenie počtu otázok (náklady)
   const hour = clock.nowIso().slice(0, 13);
   if (c.hour !== hour) { c.hour = hour; c.hourCount = 0; }
@@ -225,7 +289,8 @@ async function spracuj(store, rawBody, authHeader, body, opts = {}) {
   c.hourCount++; c.questions = (c.questions || 0) + 1; save(db, c);
   log.info('Teams: otázka agentom', { length: q.length });
 
-  const job = spytajSaClaude(store, q, opts).then((r) => {
+  const kto = String((body && body.from && body.from.name) || '').slice(0, 80);
+  const job = spytajSaClaude(store, q, { ...opts, kto, vlakno: vlaknoZ(body) }).then((r) => {
     const c2 = cfg(db); Object.assign(c2, { lastAt: clock.nowIso(), lastOk: r.ok, lastError: r.ok ? null : r.text }); if (r.ok) delete c2.lastError; save(db, c2);
     return r;
   });

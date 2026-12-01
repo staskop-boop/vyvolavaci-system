@@ -37,6 +37,7 @@ const { News } = require('./news');
 const { Weather } = require('./weather');
 const agenti = require('./agenti');
 const teamsBot = require('./teams-bot');
+const ulohy = require('./ulohy');
 const dozor = require('./dozor');
 
 const COOKIE = 'adna_session';
@@ -297,6 +298,20 @@ function createServer(opts = {}) {
   app.get('/api/admin/agents/dozor', requireAdmin, (req, res) => res.json(dozor.stav(database)));
   app.put('/api/admin/agents/dozor', requireAdmin, (req, res) => res.json(dozor.nastav(database, req.body || {})));
   app.get('/api/admin/agents/teams-bot', requireAdmin, (req, res) => res.json(teamsBot.stav(database)));
+  // 2026-12-01 (Pali): rozhodnutia z Teams → úlohy (GitHub issue → Claude Code → testy → main → nasadenie)
+  app.get('/api/admin/agents/ulohy', requireAdmin, (req, res) => res.json({ ulohy: ulohy.zoznam(database, 30), repo: ulohy.REPO }));
+  // workflow Úloha z Teams – preukáže sa tokenom GitHub Actions (OIDC), žiadne heslo ani token v repozitári
+  const workflowAuth = wrap(async (req, res, next) => {
+    let c = null;
+    try { c = await ulohy.overWorkflow(req.headers.authorization, { fetchImpl: opts.teamsFetch }); } catch (e) { log.warn('Úlohy z Teams: overenie workflowu zlyhalo', { error: e.message }); }
+    if (!c) { log.warn('Úlohy z Teams: neoverený prístup'); return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Len workflow Úloha z Teams.' } }); }
+    next();
+  });
+  app.post('/api/ci/ulohy/vyzdvihni', rateLimiter(30), workflowAuth, (req, res) => res.json(ulohy.vyzdvihni(store)));
+  app.post('/api/ci/ulohy/:id', rateLimiter(30), workflowAuth, wrap(async (req, res) => {
+    const r = await ulohy.hlasenie(store, Number(req.params.id), req.body || {}, { fetchImpl: opts.teamsFetch });
+    res.status(r.status).json(r.chyba ? { error: { code: 'ULOHA', message: r.chyba } } : { uloha: r.uloha });
+  }));
   app.put('/api/admin/agents/teams-bot', requireAdmin, (req, res) => {
     const r = teamsBot.nastav(database, req.body || {});
     if (r.error) throw new AppError(400, 'BAD_REQUEST', r.error);
@@ -493,6 +508,7 @@ function createServer(opts = {}) {
     setInterval(() => { try { agenti.moznoATeams(store, undefined, { fetchImpl: opts.teamsFetch }); } catch (e) { log.warn('Denné vyhodnotenie agentov zlyhalo', { error: e.message }); } }, opts.agentiMs || 600_000),
     setInterval(() => auth.purgeExpired(), 3600_000),
     setInterval(() => { dozor.dozor(store, { zar, fetchImpl: opts.teamsFetch }).catch((e) => log.warn('Dozor prevádzky zlyhal', { error: e.message })); }, opts.dozorMs || 300_000),
+    setInterval(() => { ulohy.skontroluj(store, { fetchImpl: opts.teamsFetch }).catch((e) => log.warn('Kontrola úloh z Teams zlyhala', { error: e.message })); }, opts.ulohyMs || 300_000),
   ];
   timers.forEach((t) => t.unref());
 
