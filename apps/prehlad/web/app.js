@@ -207,6 +207,7 @@
         ${C.length ? `<ul class="room-now">${who(atNurse, 'u sestry')}${who(atDoc, 'u lekára')}${who(atFinal, 'na ukončení u sestry')}</ul>` : ''}
         <div class="room-nums">
           <span><b>${wn.length}</b> čaká na sestru</span><span><b>${wd.length}</b> čaká na lekára</span>
+          <span><b>${(st.tickets || []).filter((t) => t.status === 'done' && t.roomId === r.id).length}</b> ukončených dnes</span>
           <span>${mx == null ? 'meškanie –' : mx > 5 ? `<b class="late">⏱ mešká ${fmtMin(mx)}</b>` : '<b class="ok">v čase</b>'}</span>
         </div></article>`;
     };

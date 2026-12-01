@@ -1372,7 +1372,7 @@
       ${k(wd.length, 'čaká na lekára', oldest(wd, (t) => t.toDoctorAt))}
       ${k(c.filter((t) => t.stage === 'doctor').length, 'u lekára')}
       ${k(c.filter((t) => t.stage === 'final').length, 'u sestry na ukončení')}
-      ${k(ts.filter((t) => t.status === 'done').length, 'ukončených dnes')}</div>${liveRooms(w, c)}${liveOnline()}</section>`;
+      ${k(ts.filter((t) => t.status === 'done').length, 'ukončených dnes')}</div>${liveRooms(w, c, ts)}${liveOnline()}</section>`;
   }
   /** 2026-12-01 (Pali): kto je práve prihlásený na ktorej ambulancii – sestry aj lekári (Prehľad v mobile sa nepočíta). */
   function liveOnline() {
@@ -1398,9 +1398,12 @@
       <p class="hint">● = pracuje v aplikácii Sestra práve teraz – vlastným kontom, alebo na počítači, ktorý má vybranú túto ambulanciu. Prehľad v mobile sa nepočíta.</p>`;
   }
   /** 2026-11-24 (Pali): ktorá ambulancia je práve ako zaplnená a aké má aktuálne meškanie oproti termínom. */
-  function liveRooms(w, c) {
+  function liveRooms(w, c, all = []) {
     const room = (t) => t.roomName || t.homeRoomName || 'Bez ambulancie';
-    const names = [...new Set([...w, ...c].map(room))].sort((a, b) => a.localeCompare(b, 'sk'));
+    // 2026-12-01 (Pali): „tu chýbajú čísla“ – pri ambulancii aj dnešné súčty (pacienti dnes, ukončení, neprítomní)
+    const fin = all.filter((t) => t.status === 'done' || t.status === 'absent');
+    const open = (S.staff && S.staff.rooms || []).filter((r) => r.active && !((S.staff.roomsClosed || []).includes(r.id))).map((r) => r.name);
+    const names = [...new Set([...open, ...[...w, ...c, ...fin].map(room)])].sort((a, b) => a.localeCompare(b, 'sk'));
     if (!names.length) return '';
     const now = Date.now();
     // aktuálne meškanie = ako dlho po termíne (alebo po neskoršom príchode) ešte pacient čaká na vstup k lekárovi
@@ -1412,13 +1415,14 @@
       const ls = [...W, ...C.filter((t) => t.stage !== 'doctor' && t.stage !== 'final')].map(late).filter((x) => x != null);
       const mx = ls.length ? Math.max(...ls) : null;
       const cell = (v) => `<td class="num">${v ? `<b>${v}</b>` : '<span class="hint">0</span>'}</td>`;
+      const F = fin.filter((t) => room(t) === n), dn = F.filter((t) => t.status === 'done').length, ab = F.length - dn;
       return `<tr><td class="doc">${esc(n)} ${n === 'Bez ambulancie' ? '' : ud ? '<span class="badge-busy">obsadená – pacient u lekára</span>' : un || uf ? '<span class="badge-part">pacient u sestry</span>' : '<span class="badge-free">lekár voľný</span>'}</td>
-        ${cell(wn)}${cell(un)}${cell(wd)}${cell(ud)}${cell(uf)}
+        ${cell(wn)}${cell(un)}${cell(wd)}${cell(ud)}${cell(uf)}${cell(dn)}${cell(ab)}<td class="num"><b>${W.length + C.length + F.length}</b></td>
         <td class="num">${mx == null ? '–' : mx > 5 ? `<b class="d-late">mešká ${fmtMin(mx)}</b>` : '<b class="d-ok">v čase</b>'}</td></tr>`;
     };
     return `<div class="stats-scroll" style="margin-top:12px"><table class="stats-table"><thead><tr><th>Ambulancia</th><th class="num">Čaká na sestru</th><th class="num">U sestry</th>
-      <th class="num">Čaká na lekára</th><th class="num">U lekára</th><th class="num">Na ukončení</th><th class="num">Aktuálne meškanie</th></tr></thead><tbody>${names.map(row).join('')}</tbody></table></div>
-      <p class="hint">Aktuálne meškanie = najdlhší čas po termíne, počas ktorého pacient tejto ambulancie ešte čaká na vstup k lekárovi (pri neskorom príchode sa počíta od príchodu).</p>`;
+      <th class="num">Čaká na lekára</th><th class="num">U lekára</th><th class="num">Na ukončení</th><th class="num">Ukončení dnes</th><th class="num">Neprítomní dnes</th><th class="num">Pacienti dnes spolu</th><th class="num">Aktuálne meškanie</th></tr></thead><tbody>${names.map(row).join('')}</tbody></table></div>
+      <p class="hint">Pacienti dnes spolu = čakajúci, práve v ambulancii, ukončení aj neprítomní. Aktuálne meškanie = najdlhší čas po termíne, počas ktorého pacient tejto ambulancie ešte čaká na vstup k lekárovi (pri neskorom príchode sa počíta od príchodu).</p>`;
   }
   let liveTimer = null;
   function liveRefresh() {
