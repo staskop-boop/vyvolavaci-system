@@ -111,6 +111,35 @@ CREATE TABLE IF NOT EXISTS staff_days (
   first_at TEXT NOT NULL,
   PRIMARY KEY (day, kind, name, src)
 );
+-- 2026-12-02 (Pali): tržba ambulancie za deň – sestra ju zapíše pri „Ukončiť deň“ (celková suma a rozdelenie podľa
+-- spôsobu platby, v centoch). Jedna ambulancia má za deň jeden záznam; opravy sa zapisujú do revenue_log.
+CREATE TABLE IF NOT EXISTS revenues (
+  day        TEXT NOT NULL,
+  room_id    INTEGER NOT NULL,
+  room_name  TEXT NOT NULL,
+  total      INTEGER NOT NULL,
+  card       INTEGER NOT NULL,
+  cash       INTEGER NOT NULL,
+  qr         INTEGER NOT NULL,
+  note       TEXT,
+  nurse      TEXT,
+  doctor     TEXT,
+  closed_by  TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT,
+  PRIMARY KEY (day, room_id)
+);
+CREATE TABLE IF NOT EXISTS revenue_log (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  day     TEXT NOT NULL,
+  room_id INTEGER NOT NULL,
+  at      TEXT NOT NULL,
+  who     TEXT,
+  action  TEXT NOT NULL,
+  data    TEXT NOT NULL
+);
 -- 2026-11-30 (Pali): príčina dňa s výrazným meškaním (napr. meškali vlaky) – takýto deň neskresľuje vyhodnotenie rozvrhu
 CREATE TABLE IF NOT EXISTS day_causes (
   day        TEXT PRIMARY KEY,

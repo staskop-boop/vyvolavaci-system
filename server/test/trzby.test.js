@@ -1,0 +1,108 @@
+'use strict';
+// 2026-12-02 (Pali): dvojité ukončenie dňa po ambulanciách a evidencia tržieb (karta / hotovosť / QR)
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const h = require('./helpers');
+h.freshDataDir();
+const KLUC = 'testovaci-kluc-manazera-trzby-0123456789';
+process.env.ADNA_MANAZER_KLUC_SHA256 = crypto.createHash('sha256').update(KLUC).digest('hex');
+
+let s, admin, pub, r1, r2;
+before(async () => {
+  s = await h.start({ kioskRateLimit: 100000 }); admin = await h.setupAndLogin(s); pub = h.client(s.base);
+  const st = (await admin.get('/api/staff/state')).data;
+  [r1, r2] = st.rooms.filter((r) => r.active !== false);
+  await admin.post(`/api/staff/rooms/${r1.id}/doctor`, { name: 'MUDr. Jeden' });
+  await admin.post(`/api/staff/rooms/${r2.id}/doctor`, { name: 'MUDr. Dva' });
+});
+after(() => s.close());
+const rid = () => crypto.randomUUID();
+
+test('ukončenie prijímania v jednej ambulancii nezastaví tablet, v oboch áno', async () => {
+  assert.equal((await pub.post('/api/kiosk/tickets', { requestId: rid() })).status, 201);
+  let r = await admin.post('/api/staff/day-end', { ended: true, roomId: r1.id });
+  assert.equal(r.status, 200);
+  assert.ok(r.data.intakeEnded[r1.id]);
+  assert.equal(r.data.dayEnd, null, 'druhá ambulancia ešte prijíma');
+  assert.equal((await pub.post('/api/kiosk/tickets', { requestId: rid() })).status, 201);
+  r = await admin.post('/api/staff/day-end', { ended: true, roomId: r2.id });
+  assert.ok(r.data.dayEnd, 'všetky ordinujúce ambulancie ukončili príjem');
+  assert.equal((await pub.post('/api/kiosk/tickets', { requestId: rid() })).data.error.code, 'DAY_ENDED');
+  // obnovenie v jednej ambulancii znova otvorí tablet
+  r = await admin.post('/api/staff/day-end', { ended: false, roomId: r2.id });
+  assert.equal(r.data.dayEnd, null);
+  assert.equal((await pub.post('/api/kiosk/tickets', { requestId: rid() })).status, 201);
+  const st = (await admin.get('/api/staff/state')).data;
+  assert.ok(st.intakeEnded[r1.id]);
+  assert.ok(!st.intakeEnded[r2.id]);
+});
+
+test('Ukončiť deň: povinná tržba, súčet musí sedieť, opraviť sa dá', async () => {
+  let r = await admin.post(`/api/staff/rooms/${r2.id}/revenue`, { card: '10' });
+  assert.equal(r.status, 400, 'bez celkovej tržby');
+  r = await admin.post(`/api/staff/rooms/${r2.id}/revenue`, { total: '100', card: '50', cash: '40', qr: '0' });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error.message, /nesedí/);
+  r = await admin.post(`/api/staff/rooms/${r2.id}/revenue`, { total: '-5', card: '0', cash: '0', qr: '0' });
+  assert.equal(r.status, 400);
+  r = await admin.post(`/api/staff/rooms/${r2.id}/revenue`, { total: '1 250,50', card: '800', cash: '400,50', qr: '50' });
+  assert.equal(r.status, 400, 'bez mena, kto robí uzávierku');
+  assert.match(r.data.error.message, /meno/i);
+  r = await admin.post(`/api/staff/rooms/${r2.id}/revenue`, { total: '1 250,50', card: '800', cash: '400,50', qr: '50', closedBy: 'Sestra Anna' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.revenue.closedBy, 'Sestra Anna');
+  assert.equal(r.data.revenue.total, 1250.5);
+  assert.equal(r.data.revenue.doctor, 'MUDr. Dva');
+  let st = (await admin.get('/api/staff/state')).data;
+  assert.ok(st.revenueDone[r2.id], 'Sestra vie, že deň je ukončený');
+  assert.equal(st.revenueDone[r2.id].total, undefined, 'stav bez súm');
+  assert.ok(st.intakeEnded[r2.id], 'ukončenie dňa ukončí aj prijímanie');
+  assert.ok(st.dayEnd, 'obe ambulancie už neprijímajú');
+  // po ukončení dňa sa príjem už neobnovuje, tržba sa dá opraviť
+  assert.equal((await admin.post('/api/staff/day-end', { ended: false, roomId: r2.id })).status, 409);
+  r = await admin.post(`/api/staff/rooms/${r2.id}/revenue`, { total: 1300, card: 800, cash: 450, qr: 50 });
+  assert.equal(r.status, 200);
+  assert.equal((await admin.get(`/api/staff/rooms/${r2.id}/revenue`)).data.revenue.cash, 450);
+  const log = (await admin.get(`/api/admin/revenues/${r.data.revenue.day}/${r2.id}/log`)).data.log;
+  assert.deepEqual(log.map((x) => x.action), ['zapis', 'oprava']);
+});
+
+test('evidencia pre správcu: súčty spolu, po ambulanciách, týždňoch, mesiacoch; spätné doplnenie', async () => {
+  const today = (await pub.get('/api/health')).data.day;
+  const y = new Date(Date.parse(today + 'T12:00:00Z') - 86400000).toISOString().slice(0, 10);
+  assert.equal((await admin.put(`/api/admin/revenues/${y}/${r1.id}`, { total: '200', card: '200' })).status, 200);
+  assert.equal((await admin.post(`/api/staff/rooms/${r1.id}/revenue`, { total: '0', closedBy: 'Sestra Beta' })).status, 200);
+  const d = (await admin.get(`/api/admin/revenues?from=${y}&to=${today}`)).data;
+  assert.equal(d.total.total, 1500);
+  assert.equal(d.total.card, 1000);
+  assert.equal(d.total.cash, 450);
+  assert.equal(d.total.qr, 50);
+  assert.equal(d.days.length, 2);
+  assert.equal(d.days[0].day, today);
+  assert.equal(d.days[0].total, 1300);
+  assert.equal(d.rooms.length, 2);
+  assert.ok(d.months.length >= 1 && d.weeks.length >= 1);
+  assert.equal(d.months.reduce((a, m) => a + m.total, 0), 1500);
+  assert.equal(d.avgPerDay, 750);
+  // budúcnosť a cudzí používatelia
+  assert.equal((await admin.put(`/api/admin/revenues/2999-01-01/${r1.id}`, { total: 1, card: 1 })).status, 400);
+  assert.equal((await pub.get('/api/admin/revenues')).status, 401);
+  // zmazanie chybného záznamu
+  assert.equal((await admin.del(`/api/admin/revenues/${y}/${r1.id}`)).status, 200);
+  assert.equal((await admin.get(`/api/admin/revenues?from=${y}&to=${today}`)).data.total.total, 1300);
+});
+
+test('lekárske konto tržbu nezapisuje; manažér číta Financie len s kľúčom', async () => {
+  const u = await admin.post('/api/admin/users', { username: 'lekartrzby', password: 'Lekar-heslo-123', role: 'staff', doctorName: 'MUDr. Lekár' });
+  assert.equal(u.status, 201, JSON.stringify(u.data));
+  const doc = h.client(s.base);
+  assert.equal((await doc.post('/api/auth/login', { username: 'lekartrzby', password: 'Lekar-heslo-123' })).status, 200);
+  assert.equal((await doc.post(`/api/staff/rooms/${r1.id}/revenue`, { total: 1, card: 1, closedBy: 'X' })).status, 403);
+  const get = (p, key) => fetch(s.base + p, { headers: key ? { Authorization: 'Bearer ' + key } : {} }).then(async (r) => ({ status: r.status, data: await r.json() }));
+  assert.equal((await get('/api/manazer/financie')).status, 401);
+  const f = await get('/api/manazer/financie', KLUC);
+  assert.equal(f.status, 200);
+  assert.equal(f.data.total.total, 1300);
+  assert.ok(Array.isArray(f.data.days) && Array.isArray(f.data.months));
+});

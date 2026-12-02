@@ -556,3 +556,40 @@ tr:has(.off-pill) td.code { color: #6b6b6b; }
 .on-mark { color: var(--ok); }
 .stats-table tr.grp-row th { text-align: left; background: var(--blush); color: var(--red); text-transform: uppercase; letter-spacing: 0.06em; font-size: 13px; }
 .off-mark { color: var(--grey); }
+
+/* 2026-12-02 (Pali): Ukončiť deň so zápisom tržby */
+.rev-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; margin: 12px 0 6px; }
+.rev-grid .rev-f:first-child { grid-column: 1 / -1; }
+.rev-in { display: flex; align-items: center; gap: 8px; }
+.rev-in input { flex: 1; font-size: 20px; font-weight: 700; text-align: right; padding: 10px 12px; min-width: 0; }
+.rev-in input.rev-total { font-size: 26px; border-color: var(--red); }
+.rev-in span { font-weight: 700; font-size: 18px; }
+.rev-check { margin: 6px 0 14px; padding: 10px 12px; border-radius: 10px; background: #f4f4f4; font-weight: 600; }
+.rev-check.ok { background: #e9f6ec; color: #155d2b; }
+.rev-check.bad { background: var(--blush, #fde8e9); color: var(--red-dark, #8f1218); }
+@media (max-width: 520px) { .rev-grid { grid-template-columns: 1fr; } }
+.rev-who { margin: 4px 0 14px; padding: 12px; border: 1px solid var(--adna-border, #ddd); border-radius: 10px; }
+.rev-who .lbl { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #555; margin-bottom: 6px; }
+.rev-who-q { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 17px; }
+.rev-who-btns { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.rev-who .btn.on { border-color: var(--red); background: var(--blush); color: var(--red-dark); }
+/* Tržby (správca) */
+.rv-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.rv-kpi { border: 1px solid var(--adna-border, #ddd); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+.rv-kpi span { font-size: 13px; color: #555; }
+.rv-kpi b { font-size: 22px; }
+.rv-kpi small { color: #666; }
+.rv-kpi.rv-main { background: var(--black, #111); color: #fff; border-color: var(--black, #111); }
+.rv-kpi.rv-main span, .rv-kpi.rv-main small { color: #ddd; }
+.rv-kpi.rv-main b { font-size: 28px; }
+.rv-split { display: flex; height: 14px; border-radius: 7px; overflow: hidden; margin: 16px 0 6px; background: #eee; }
+.rv-split i { display: block; height: 100%; }
+.rv-chart { overflow-x: auto; margin-top: 14px; }
+.rv-chart svg { display: block; max-width: none; }
+.rv-chart .rv-lbl { font-size: 10px; fill: #555; }
+.rv-chart .rv-val { font-size: 10px; fill: #111; font-weight: 700; }
+.rv-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 14px; margin-top: 6px; }
+.rv-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+tr.rv-day td { background: #f6f6f6; border-top: 2px solid #ddd; }
+tr.rv-room td:first-child { padding-left: 22px; }
+tr.rv-sum td { border-top: 2px solid #111; }
