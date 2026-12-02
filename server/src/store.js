@@ -694,7 +694,7 @@ class Store extends EventEmitter {
   }
   revenueOut(r, shifts = null) {
     const e = (c) => Math.round(c) / 100;
-    const o = { day: r.day, roomId: r.room_id, roomName: r.room_name, total: e(r.total), card: e(r.card), cash: e(r.cash), qr: e(r.qr),
+    const o = { day: r.day, roomId: r.room_id, roomName: r.room_name, total: e(r.total), card: e(r.card), cash: e(r.cash), qr: e(r.qr), invoice: e(r.invoice || 0),
       note: r.note || '', nurse: r.nurse || null, doctor: r.doctor || null, closedBy: r.closed_by || null,
       dayClosed: r.day_closed == null ? true : !!r.day_closed,
       createdAt: r.created_at, createdBy: r.created_by, updatedAt: r.updated_at, updatedBy: r.updated_by };
@@ -717,7 +717,7 @@ class Store extends EventEmitter {
   }
   shiftOut(x) {
     const e = (c) => Math.round(c) / 100;
-    return { shiftNo: x.shift_no, total: e(x.total), card: e(x.card), cash: e(x.cash), qr: e(x.qr), note: x.note || '',
+    return { shiftNo: x.shift_no, total: e(x.total), card: e(x.card), cash: e(x.cash), qr: e(x.qr), invoice: e(x.invoice || 0), note: x.note || '',
       nurse: x.nurse || null, doctor: x.doctor || null, closedBy: x.closed_by || null,
       createdAt: x.created_at, createdBy: x.created_by, updatedAt: x.updated_at, updatedBy: x.updated_by };
   }
@@ -735,33 +735,35 @@ class Store extends EventEmitter {
     const card = this.parseEuro(b.card, 'Platobná karta');
     const cash = this.parseEuro(b.cash, 'Hotovosť');
     const qr = this.parseEuro(b.qr, 'QR kód');
+    // 2026-12-02 (Pali): platba faktúrou so splatnosťou; staršie okno bez faktúry pošle nič = 0
+    const invoice = b.invoice == null || b.invoice === '' ? 0 : this.parseEuro(b.invoice, 'Faktúra');
     if (b.total == null || b.total === '') throw bad('Zadajte celkovú tržbu (aj 0, keď sa nič neinkasovalo).');
-    if (card + cash + qr !== total) {
+    if (card + cash + qr + invoice !== total) {
       const f = (c) => (c / 100).toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      throw bad(`Rozdelenie nesedí: karta + hotovosť + QR = ${f(card + cash + qr)} €, celková tržba je ${f(total)} €.`);
+      throw bad(`Rozdelenie nesedí: karta + hotovosť + QR + faktúra = ${f(card + cash + qr + invoice)} €, celková tržba je ${f(total)} €.`);
     }
     const note = b.note == null ? '' : str(String(b.note), 300, 'Poznámka', { allowEmpty: true });
     const closedBy = b.closedBy == null || String(b.closedBy).trim() === '' ? null : str(String(b.closedBy).trim(), 80, 'Meno');
     if (needName && !closedBy) throw bad('Zadajte meno, kto robí uzávierku.');
-    return { total, card, cash, qr, note, closedBy };
+    return { total, card, cash, qr, invoice, note, closedBy };
   }
   /** Prepočíta tržbu dňa ako súčet smien (v transakcii volajúceho). */
   syncDayFromShifts(day, room, { closeDay, now, who }) {
     const shifts = this.revenueShifts(day, room.id);
-    const s = { total: 0, card: 0, cash: 0, qr: 0 };
-    for (const x of shifts) { s.total += x.total; s.card += x.card; s.cash += x.cash; s.qr += x.qr; }
+    const s = { total: 0, card: 0, cash: 0, qr: 0, invoice: 0 };
+    for (const x of shifts) { s.total += x.total; s.card += x.card; s.cash += x.cash; s.qr += x.qr; s.invoice += x.invoice || 0; }
     const uniq = (k) => [...new Set(shifts.map((x) => x[k]).filter(Boolean))].join(', ') || null;
     const note = shifts.filter((x) => x.note).map((x) => `${x.shift_no}. smena: ${x.note}`).join('; ');
     const prev = this.revenueRow(day, room.id);
     const closed = closeDay ? 1 : (prev ? prev.day_closed : 0);
     if (prev) {
-      this.db.prepare(`UPDATE revenues SET total = ?, card = ?, cash = ?, qr = ?, note = ?, room_name = ?, nurse = ?, doctor = ?, closed_by = ?,
+      this.db.prepare(`UPDATE revenues SET total = ?, card = ?, cash = ?, qr = ?, invoice = ?, note = ?, room_name = ?, nurse = ?, doctor = ?, closed_by = ?,
         day_closed = ?, updated_at = ?, updated_by = ? WHERE day = ? AND room_id = ?`)
-        .run(s.total, s.card, s.cash, s.qr, note, room.name, uniq('nurse'), uniq('doctor'), uniq('closed_by'), closed, now, who, day, room.id);
+        .run(s.total, s.card, s.cash, s.qr, s.invoice, note, room.name, uniq('nurse'), uniq('doctor'), uniq('closed_by'), closed, now, who, day, room.id);
     } else {
-      this.db.prepare(`INSERT INTO revenues (day, room_id, room_name, total, card, cash, qr, note, nurse, doctor, closed_by, day_closed, created_at, created_by, updated_at, updated_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(day, room.id, room.name, s.total, s.card, s.cash, s.qr, note, uniq('nurse'), uniq('doctor'), uniq('closed_by'), closed, now, who, now, who);
+      this.db.prepare(`INSERT INTO revenues (day, room_id, room_name, total, card, cash, qr, invoice, note, nurse, doctor, closed_by, day_closed, created_at, created_by, updated_at, updated_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(day, room.id, room.name, s.total, s.card, s.cash, s.qr, s.invoice, note, uniq('nurse'), uniq('doctor'), uniq('closed_by'), closed, now, who, now, who);
     }
   }
   /** Zapíše novú smenu (shiftNo = null) alebo opraví existujúcu. */
@@ -770,13 +772,13 @@ class Store extends EventEmitter {
     const doctor = this.doctorsToday()[room.id] || null;
     if (shiftNo == null) {
       const n = (this.db.prepare('SELECT MAX(shift_no) AS n FROM revenue_shifts WHERE day = ? AND room_id = ?').get(day, room.id).n || 0) + 1;
-      this.db.prepare(`INSERT INTO revenue_shifts (day, room_id, room_name, shift_no, total, card, cash, qr, note, nurse, doctor, closed_by, created_at, created_by, updated_at, updated_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(day, room.id, room.name, n, v.total, v.card, v.cash, v.qr, v.note, nurse, doctor, v.closedBy, now, who, now, who);
+      this.db.prepare(`INSERT INTO revenue_shifts (day, room_id, room_name, shift_no, total, card, cash, qr, invoice, note, nurse, doctor, closed_by, created_at, created_by, updated_at, updated_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(day, room.id, room.name, n, v.total, v.card, v.cash, v.qr, v.invoice, v.note, nurse, doctor, v.closedBy, now, who, now, who);
       return n;
     }
-    const r = this.db.prepare(`UPDATE revenue_shifts SET total = ?, card = ?, cash = ?, qr = ?, note = ?, closed_by = COALESCE(?, closed_by), updated_at = ?, updated_by = ?
-      WHERE day = ? AND room_id = ? AND shift_no = ?`).run(v.total, v.card, v.cash, v.qr, v.note, v.closedBy, now, who, day, room.id, Number(shiftNo));
+    const r = this.db.prepare(`UPDATE revenue_shifts SET total = ?, card = ?, cash = ?, qr = ?, invoice = ?, note = ?, closed_by = COALESCE(?, closed_by), updated_at = ?, updated_by = ?
+      WHERE day = ? AND room_id = ? AND shift_no = ?`).run(v.total, v.card, v.cash, v.qr, v.invoice, v.note, v.closedBy, now, who, day, room.id, Number(shiftNo));
     if (!r.changes) throw notFound('Táto smena neexistuje.');
     return Number(shiftNo);
   }
@@ -799,7 +801,7 @@ class Store extends EventEmitter {
       n = this.writeShift(day, room, v, { shiftNo: fix ? b.shiftNo : null, now, who, user });
       this.syncDayFromShifts(day, room, { closeDay: false, now, who });
       this.db.prepare('INSERT INTO revenue_log (day, room_id, at, who, action, data) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(day, room.id, now, who, fix ? `oprava ${n}. smeny` : `${n}. smena`, JSON.stringify({ total: v.total, card: v.card, cash: v.cash, qr: v.qr, note: v.note, closedBy: v.closedBy }));
+        .run(day, room.id, now, who, fix ? `oprava ${n}. smeny` : `${n}. smena`, JSON.stringify({ total: v.total, card: v.card, cash: v.cash, qr: v.qr, invoice: v.invoice, note: v.note, closedBy: v.closedBy }));
     });
     log.info(fix ? 'Tržba smeny opravená' : 'Smena ukončená so zápisom tržby', { room: room.name, shift: n, user: who });
     this.changed('revenue');
@@ -831,7 +833,7 @@ class Store extends EventEmitter {
           n = this.writeShift(today, room, v, { now, who, user });
           this.syncDayFromShifts(today, room, { closeDay: true, now, who });
           this.db.prepare('INSERT INTO revenue_log (day, room_id, at, who, action, data) VALUES (?, ?, ?, ?, ?, ?)')
-            .run(today, room.id, now, who, `${n}. smena – ukončenie dňa`, JSON.stringify({ total: v.total, card: v.card, cash: v.cash, qr: v.qr, note: v.note, closedBy: v.closedBy }));
+            .run(today, room.id, now, who, `${n}. smena – ukončenie dňa`, JSON.stringify({ total: v.total, card: v.card, cash: v.cash, qr: v.qr, invoice: v.invoice, note: v.note, closedBy: v.closedBy }));
         });
         log.info('Deň ukončený so zápisom tržby poslednej smeny', { room: room.name, shift: n, user: who });
         const rooms = { ...this.intakeEnded() };
@@ -855,10 +857,12 @@ class Store extends EventEmitter {
     const card = this.parseEuro(b.card, 'Platobná karta');
     const cash = this.parseEuro(b.cash, 'Hotovosť');
     const qr = this.parseEuro(b.qr, 'QR kód');
+    // 2026-12-02 (Pali): platba faktúrou so splatnosťou; staršie okno bez faktúry pošle nič = 0
+    const invoice = b.invoice == null || b.invoice === '' ? 0 : this.parseEuro(b.invoice, 'Faktúra');
     if (b.total == null || b.total === '') throw bad('Zadajte celkovú tržbu (aj 0, keď sa dnes nič neinkasovalo).');
-    if (card + cash + qr !== total) {
+    if (card + cash + qr + invoice !== total) {
       const f = (c) => (c / 100).toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      throw bad(`Rozdelenie nesedí: karta + hotovosť + QR = ${f(card + cash + qr)} €, celková tržba je ${f(total)} €.`);
+      throw bad(`Rozdelenie nesedí: karta + hotovosť + QR + faktúra = ${f(card + cash + qr + invoice)} €, celková tržba je ${f(total)} €.`);
     }
     const note = b.note == null ? '' : str(String(b.note), 300, 'Poznámka', { allowEmpty: true });
     // 2026-12-02 (Pali): kto uzávierku robí – meno potvrdí (alebo zmení) sestra v okne; správca pri oprave nemusí
@@ -871,14 +875,14 @@ class Store extends EventEmitter {
     const doctor = day === today ? (this.doctorsToday()[room && room.id] || null) : (prev && prev.doctor) || null;
     tx(this.db, () => {
       if (prev) {
-        this.db.prepare(`UPDATE revenues SET total = ?, card = ?, cash = ?, qr = ?, note = ?, room_name = ?, nurse = COALESCE(?, nurse), doctor = COALESCE(?, doctor),
-          closed_by = COALESCE(?, closed_by), updated_at = ?, updated_by = ? WHERE day = ? AND room_id = ?`).run(total, card, cash, qr, note, roomName, nurse, doctor, closedBy, now, who, day, prev.room_id);
+        this.db.prepare(`UPDATE revenues SET total = ?, card = ?, cash = ?, qr = ?, invoice = ?, note = ?, room_name = ?, nurse = COALESCE(?, nurse), doctor = COALESCE(?, doctor),
+          closed_by = COALESCE(?, closed_by), updated_at = ?, updated_by = ? WHERE day = ? AND room_id = ?`).run(total, card, cash, qr, invoice, note, roomName, nurse, doctor, closedBy, now, who, day, prev.room_id);
       } else {
-        this.db.prepare(`INSERT INTO revenues (day, room_id, room_name, total, card, cash, qr, note, nurse, doctor, closed_by, created_at, created_by, updated_at, updated_by)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(day, room.id, roomName, total, card, cash, qr, note, nurse, doctor, closedBy, now, who, now, who);
+        this.db.prepare(`INSERT INTO revenues (day, room_id, room_name, total, card, cash, qr, invoice, note, nurse, doctor, closed_by, created_at, created_by, updated_at, updated_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(day, room.id, roomName, total, card, cash, qr, invoice, note, nurse, doctor, closedBy, now, who, now, who);
       }
       this.db.prepare('INSERT INTO revenue_log (day, room_id, at, who, action, data) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(day, Number(roomId), now, who, prev ? 'oprava' : 'zapis', JSON.stringify({ total, card, cash, qr, note, closedBy }));
+        .run(day, Number(roomId), now, who, prev ? 'oprava' : 'zapis', JSON.stringify({ total, card, cash, qr, invoice, note, closedBy }));
     });
     log.info(prev ? 'Tržba opravená' : 'Deň ukončený so zápisom tržby', { room: roomName, day, user: who });
     // ukončenie dňa zahŕňa aj ukončenie prijímania pacientov v tejto ambulancii
@@ -902,7 +906,7 @@ class Store extends EventEmitter {
       this.db.prepare('DELETE FROM revenues WHERE day = ? AND room_id = ?').run(r.day, r.room_id);
       this.db.prepare('DELETE FROM revenue_shifts WHERE day = ? AND room_id = ?').run(r.day, r.room_id);
       this.db.prepare('INSERT INTO revenue_log (day, room_id, at, who, action, data) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(r.day, r.room_id, clock.nowIso(), (user && user.username) || null, 'zmazanie', JSON.stringify({ total: r.total, card: r.card, cash: r.cash, qr: r.qr, note: r.note }));
+        .run(r.day, r.room_id, clock.nowIso(), (user && user.username) || null, 'zmazanie', JSON.stringify({ total: r.total, card: r.card, cash: r.cash, qr: r.qr, invoice: r.invoice || 0, note: r.note }));
     });
     log.info('Záznam tržby zmazaný', { room: r.room_name, day: r.day, user: user && user.username });
     this.changed('revenue');
@@ -921,9 +925,9 @@ class Store extends EventEmitter {
       const k = x.day + ':' + x.room_id; if (!shiftMap.has(k)) shiftMap.set(k, []); shiftMap.get(k).push(x);
     }
     const e = (c) => Math.round(c) / 100;
-    const sum = () => ({ total: 0, card: 0, cash: 0, qr: 0, entries: 0 });
-    const add = (a, r) => { a.total += r.total; a.card += r.card; a.cash += r.cash; a.qr += r.qr; a.entries++; };
-    const out = (a) => ({ total: e(a.total), card: e(a.card), cash: e(a.cash), qr: e(a.qr), entries: a.entries });
+    const sum = () => ({ total: 0, card: 0, cash: 0, qr: 0, invoice: 0, entries: 0 });
+    const add = (a, r) => { a.total += r.total; a.card += r.card; a.cash += r.cash; a.qr += r.qr; a.invoice += r.invoice || 0; a.entries++; };
+    const out = (a) => ({ total: e(a.total), card: e(a.card), cash: e(a.cash), qr: e(a.qr), invoice: e(a.invoice), entries: a.entries });
     const total = sum(), byDay = new Map(), byRoom = new Map();
     for (const r of rows) {
       add(total, r);
@@ -954,7 +958,7 @@ class Store extends EventEmitter {
   revenueLog(day, roomId) {
     return this.db.prepare('SELECT at, who, action, data FROM revenue_log WHERE day = ? AND room_id = ? ORDER BY id').all(String(day), Number(roomId))
       .map((x) => { let d = {}; try { d = JSON.parse(x.data); } catch {} const e = (c) => (c == null ? null : c / 100);
-        return { at: x.at, who: x.who, action: x.action, total: e(d.total), card: e(d.card), cash: e(d.cash), qr: e(d.qr), note: d.note || '', closedBy: d.closedBy || null }; });
+        return { at: x.at, who: x.who, action: x.action, total: e(d.total), card: e(d.card), cash: e(d.cash), qr: e(d.qr), invoice: d.total == null ? null : e(d.invoice || 0), note: d.note || '', closedBy: d.closedBy || null }; });
   }
 
   // ---------- v2.3: mimoriadny oznam pre celú čakáreň ----------
@@ -2105,7 +2109,7 @@ class Store extends EventEmitter {
       types: types.doctors.map((d) => ({ name: d.doctor, patients: d.patients, done: d.done, avgExam: d.avgExam })),
       hourly, live, trend: trendDays,
       // 2026-12-02 (Pali): tržba dňa (všetky pokladne spolu a po ambulanciách) – podrobne /api/manazer/financie
-      revenue: (() => { const f = this.revenues(day, day); return { ...f.total, rooms: f.days.length ? f.days[0].rooms.map((x) => ({ roomName: x.roomName, total: x.total, card: x.card, cash: x.cash, qr: x.qr, closedBy: x.closedBy })) : [], missing: f.missing.map((m) => m.roomName) }; })() };
+      revenue: (() => { const f = this.revenues(day, day); return { ...f.total, rooms: f.days.length ? f.days[0].rooms.map((x) => ({ roomName: x.roomName, total: x.total, card: x.card, cash: x.cash, qr: x.qr, invoice: x.invoice, closedBy: x.closedBy })) : [], missing: f.missing.map((m) => m.roomName) }; })() };
   }
 
   /**

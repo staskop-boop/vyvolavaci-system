@@ -963,7 +963,7 @@
     const isFix = !!src;
     const open = S.staff.tickets.filter((t) => t.status === 'called' && t.roomId === roomId);
     const waitingN = S.staff.tickets.filter((t) => t.status === 'waiting' && (t.homeRoomId === roomId)).length;
-    const v = (k) => (src ? String(src[k]).replace('.', ',') : '');
+    const v = (k) => (src ? String(src[k] ?? 0).replace('.', ',') : '');
     const eurS = (n) => fmtEur(Math.round(n * 100));
     const shiftList = shifts.length ? `<div class="rev-shifts"><b>Uzavreté smeny dnes:</b><ul>${shifts.map((x) => `<li>${x.shiftNo}. smena – <b>${esc(eurS(x.total))}</b>${x.closedBy ? ` (${esc(x.closedBy)}, ${esc(fmtTime(x.createdAt))})` : ''}</li>`).join('')}</ul>
       ${!isFix && mode === 'day' ? `Zapíšte tržbu <b>len za túto (poslednú) smenu</b>. Tržba dňa = súčet všetkých smien.` : ''}</div>` : '';
@@ -993,24 +993,25 @@
           ${fld('rev-card', '💳 Platobná karta', v('card'))}
           ${fld('rev-cash', '💶 Hotovosť', v('cash'))}
           ${fld('rev-qr', '📱 QR kód', v('qr'))}
+          ${fld('rev-invoice', '🧾 Faktúra (so splatnosťou)', v('invoice'))}
         </div>
         <div id="rev-check" class="rev-check" role="status" aria-live="polite"></div>
         ${whoBlock}
         <div class="field"><label for="rev-note">Poznámka (nepovinná)</label><input id="rev-note" maxlength="300" value="${esc(prev ? prev.note : '')}" placeholder="napr. vrátenie platby, storno"></div>`,
       onOpen: (root) => {
         const upd = () => {
-          const [t, c, h, q] = ['total', 'card', 'cash', 'qr'].map((k) => euro(root.querySelector('#rev-' + k).value));
+          const [t, c, h, q, f] = ['total', 'card', 'cash', 'qr', 'invoice'].map((k) => euro(root.querySelector('#rev-' + k).value));
           const el = root.querySelector('#rev-check');
-          if ([t, c, h, q].some(Number.isNaN)) { el.className = 'rev-check bad'; el.textContent = '⚠ Sumu zadajte číslom, napr. 1250 alebo 1250,50.'; return; }
-          const sum = c + h + q;
-          if (root.querySelector('#rev-total').value.trim() === '') { el.className = 'rev-check'; el.textContent = `Karta + hotovosť + QR = ${fmtEur(sum)}`; return; }
+          if ([t, c, h, q, f].some(Number.isNaN)) { el.className = 'rev-check bad'; el.textContent = '⚠ Sumu zadajte číslom, napr. 1250 alebo 1250,50.'; return; }
+          const sum = c + h + q + f;
+          if (root.querySelector('#rev-total').value.trim() === '') { el.className = 'rev-check'; el.textContent = `Karta + hotovosť + QR + faktúra = ${fmtEur(sum)}`; return; }
           el.className = 'rev-check ' + (sum === t ? 'ok' : 'bad');
-          el.textContent = sum === t ? `✓ Súčet sedí: ${fmtEur(t)}` : `⚠ Rozdelenie nesedí: karta + hotovosť + QR = ${fmtEur(sum)}, celková tržba ${fmtEur(t)} (rozdiel ${fmtEur(Math.abs(t - sum))}).`;
+          el.textContent = sum === t ? `✓ Súčet sedí: ${fmtEur(t)}` : `⚠ Rozdelenie nesedí: karta + hotovosť + QR + faktúra = ${fmtEur(sum)}, celková tržba ${fmtEur(t)} (rozdiel ${fmtEur(Math.abs(t - sum))}).`;
         };
         root.querySelectorAll('.rev-grid input').forEach((i) => i.addEventListener('input', () => { upd(); root.querySelector('#m-err').textContent = ''; }));
         const sp = root.querySelector('#rev-shift');
         if (sp) sp.onchange = () => { const x = shifts.find((y) => String(y.shiftNo) === sp.value); if (!x) return;
-          for (const k of ['total', 'card', 'cash', 'qr']) root.querySelector('#rev-' + k).value = String(x[k]).replace('.', ',');
+          for (const k of ['total', 'card', 'cash', 'qr', 'invoice']) root.querySelector('#rev-' + k).value = String(x[k] ?? 0).replace('.', ',');
           root.querySelector('#rev-note').value = x.note || ''; upd(); };
         const no = root.querySelector('#rev-who-no');
         if (no) no.onclick = () => { root.querySelector('#rev-who-q').hidden = true; root.querySelector('#rev-who-f').hidden = false;
@@ -1020,11 +1021,11 @@
       onOk: async (root) => {
         const g = (k) => root.querySelector('#rev-' + k).value.trim();
         if (g('total') === '') throw new Error('Zadajte celkovú tržbu (aj 0, keď sa dnes nič neinkasovalo).');
-        const [t, c, h, q] = ['total', 'card', 'cash', 'qr'].map((k) => euro(g(k)));
-        if ([t, c, h, q].some(Number.isNaN)) throw new Error('Sumu zadajte číslom, napr. 1250 alebo 1250,50.');
-        if (c + h + q !== t) throw new Error(`Rozdelenie nesedí: karta + hotovosť + QR = ${fmtEur(c + h + q)}, celková tržba je ${fmtEur(t)}.`);
+        const [t, c, h, q, f] = ['total', 'card', 'cash', 'qr', 'invoice'].map((k) => euro(g(k)));
+        if ([t, c, h, q, f].some(Number.isNaN)) throw new Error('Sumu zadajte číslom, napr. 1250 alebo 1250,50.');
+        if (c + h + q + f !== t) throw new Error(`Rozdelenie nesedí: karta + hotovosť + QR + faktúra = ${fmtEur(c + h + q + f)}, celková tržba je ${fmtEur(t)}.`);
         if (!g('who')) throw new Error('Zadajte meno, kto robí uzávierku.');
-        const body = { total: g('total'), card: g('card'), cash: g('cash'), qr: g('qr'), note: g('note'), closedBy: g('who') };
+        const body = { total: g('total'), card: g('card'), cash: g('cash'), qr: g('qr'), invoice: g('invoice'), note: g('note'), closedBy: g('who') };
         if (fixShift) body.shiftNo = Number((root.querySelector('#rev-shift') || {}).value || fixShift.shiftNo);
         return api(`/api/staff/rooms/${roomId}/${isShift || (fixShift && !prev) ? 'shift' : 'revenue'}`, { body });
       },
@@ -1783,7 +1784,7 @@
     return { from: today.slice(0, 4) + '-01-01', to: today };
   };
   const eur = (x) => (x == null ? '–' : Number(x).toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €');
-  const PAY = [['card', '💳 Karta', '#111111'], ['cash', '💶 Hotovosť', '#c8102e'], ['qr', '📱 QR kód', '#9a9a9a']];
+  const PAY = [['card', '💳 Karta', '#111111'], ['cash', '💶 Hotovosť', '#c8102e'], ['qr', '📱 QR kód', '#9a9a9a'], ['invoice', '🧾 Faktúra', '#e8939c']];
   async function renderRevenue() {
     if (S.user.role !== 'admin') { $view.innerHTML = '<div class="center-msg">Tržby vidí len správca.</div>'; return; }
     const today = (S.staff && S.staff.day) || isoDay(new Date());
@@ -1841,15 +1842,15 @@
       : revChart(days, dayLbl);
     const missing = r.missing.length ? `<div class="alert alert-warn" role="alert"><div class="grow"><b>Chýba zápis tržby (${r.missing.length}):</b>
       ${r.missing.map((m) => `${esc(fmtDay(m.day))} – ${esc(m.roomName)}${m.today ? ' (dnes ešte neukončené)' : ''}`).join(' · ')}</div></div>` : '';
-    const roomRows = r.rooms.map((x) => `<tr><td><b>${esc(x.roomName)}</b></td><td class="num"><b>${eur(x.total)}</b></td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td><td class="num">${x.entries}</td></tr>`).join('');
-    const perRows = (list, lbl) => list.map((x) => `<tr><td>${esc(lbl(x))}</td><td class="num"><b>${eur(x.total)}</b></td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td><td class="num">${x.entries}</td></tr>`).join('');
+    const roomRows = r.rooms.map((x) => `<tr><td><b>${esc(x.roomName)}</b></td><td class="num"><b>${eur(x.total)}</b></td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td><td class="num">${eur(x.invoice)}</td><td class="num">${x.entries}</td></tr>`).join('');
+    const perRows = (list, lbl) => list.map((x) => `<tr><td>${esc(lbl(x))}</td><td class="num"><b>${eur(x.total)}</b></td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td><td class="num">${eur(x.invoice)}</td><td class="num">${x.entries}</td></tr>`).join('');
     const weekLbl = (x) => { const a = new Date(x.key + 'T12:00:00Z'); const b = new Date(a.getTime() + 6 * 86400000); return `${a.getUTCDate()}. ${a.getUTCMonth() + 1}. – ${b.getUTCDate()}. ${b.getUTCMonth() + 1}. ${b.getUTCFullYear()}`; };
     const monthLbl = (x) => `${['január', 'február', 'marec', 'apríl', 'máj', 'jún', 'júl', 'august', 'september', 'október', 'november', 'december'][Number(x.key.slice(5, 7)) - 1]} ${x.key.slice(0, 4)}`;
-    const head = '<thead><tr><th></th><th class="num">Spolu</th><th class="num">Karta</th><th class="num">Hotovosť</th><th class="num">QR kód</th><th class="num" title="Počet zápisov (pokladňa × deň)">Zápisov</th></tr></thead>';
-    const dayRows = r.days.map((d) => `<tr class="rv-day"><td><b>${esc(fmtDay(d.day))}</b></td><td class="num"><b>${eur(d.total)}</b></td><td class="num">${eur(d.card)}</td><td class="num">${eur(d.cash)}</td><td class="num">${eur(d.qr)}</td><td></td><td></td></tr>
+    const head = '<thead><tr><th></th><th class="num">Spolu</th><th class="num">Karta</th><th class="num">Hotovosť</th><th class="num">QR kód</th><th class="num">Faktúra</th><th class="num" title="Počet zápisov (pokladňa × deň)">Zápisov</th></tr></thead>';
+    const dayRows = r.days.map((d) => `<tr class="rv-day"><td><b>${esc(fmtDay(d.day))}</b></td><td class="num"><b>${eur(d.total)}</b></td><td class="num">${eur(d.card)}</td><td class="num">${eur(d.cash)}</td><td class="num">${eur(d.qr)}</td><td class="num">${eur(d.invoice)}</td><td></td><td></td></tr>
       ${d.rooms.map((x) => `<tr class="rv-room"><td>${esc(x.roomName)}<div class="hint">uzávierka: <b>${esc(x.closedBy || '–')}</b> o ${esc(fmtTime(x.createdAt))}${x.updatedAt !== x.createdAt ? ` · opravené ${esc(fmtTime(x.updatedAt))} (${esc(x.updatedBy || '')})` : ''}${x.doctor ? ` · ${esc(x.doctor)}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}${x.dayClosed === false ? ' · <b>deň ešte beží</b>' : ''}</div>
-          ${x.shifts && x.shifts.length ? `<div class="hint rv-shifts">${x.shifts.map((y) => `${y.shiftNo}. smena: <b>${eur(y.total)}</b> (karta ${eur(y.card)}, hotovosť ${eur(y.cash)}, QR ${eur(y.qr)})${y.closedBy ? ` – ${esc(y.closedBy)}` : ''} o ${esc(fmtTime(y.createdAt))}`).join('<br>')}</div>` : ''}</td>
-        <td class="num">${eur(x.total)}</td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td>
+          ${x.shifts && x.shifts.length ? `<div class="hint rv-shifts">${x.shifts.map((y) => `${y.shiftNo}. smena: <b>${eur(y.total)}</b> (karta ${eur(y.card)}, hotovosť ${eur(y.cash)}, QR ${eur(y.qr)}${y.invoice ? `, faktúra ${eur(y.invoice)}` : ''})${y.closedBy ? ` – ${esc(y.closedBy)}` : ''} o ${esc(fmtTime(y.createdAt))}`).join('<br>')}</div>` : ''}</td>
+        <td class="num">${eur(x.total)}</td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td><td class="num">${eur(x.invoice)}</td>
         <td><button class="btn btn-sm" type="button" data-rv-edit="${esc(x.day)}|${x.roomId}">Opraviť</button></td>
         <td><button class="btn btn-sm" type="button" data-rv-log="${esc(x.day)}|${x.roomId}">Záznam</button></td></tr>`).join('')}`).join('');
     out.innerHTML = `<div class="stack">${missing}
@@ -1861,19 +1862,19 @@
       ${t.total ? `<div class="rv-split" aria-label="Podiel spôsobov platby">${PAY.map(([k, l, c]) => t[k] ? `<i style="width:${(t[k] / t.total) * 100}%;background:${c}" title="${l}: ${eur(t[k])}"></i>` : '').join('')}</div>` : ''}
       ${chart || '<div class="empty">V tomto období zatiaľ nie je zapísaná žiadna tržba.</div>'}</section>
       ${r.rooms.length ? `<section class="card"><div class="section-title"><h2>Po pokladniach (ambulanciách)</h2></div><div class="fin-wrap"><table>${head}<tbody>${roomRows}
-        <tr class="rv-sum"><td><b>Spolu</b></td><td class="num"><b>${eur(t.total)}</b></td><td class="num">${eur(t.card)}</td><td class="num">${eur(t.cash)}</td><td class="num">${eur(t.qr)}</td><td class="num">${t.entries}</td></tr></tbody></table></div></section>` : ''}
+        <tr class="rv-sum"><td><b>Spolu</b></td><td class="num"><b>${eur(t.total)}</b></td><td class="num">${eur(t.card)}</td><td class="num">${eur(t.cash)}</td><td class="num">${eur(t.qr)}</td><td class="num">${eur(t.invoice)}</td><td class="num">${t.entries}</td></tr></tbody></table></div></section>` : ''}
       ${r.months.length > 1 || span > 31 ? `<section class="card"><div class="section-title"><h2>Po mesiacoch</h2></div><div class="fin-wrap"><table>${head}<tbody>${perRows([...r.months].reverse(), monthLbl)}</tbody></table></div></section>` : ''}
       ${r.weeks.length > 1 ? `<section class="card"><div class="section-title"><h2>Po týždňoch</h2></div><div class="fin-wrap"><table>${head}<tbody>${perRows([...r.weeks].reverse(), weekLbl)}</tbody></table></div></section>` : ''}
       ${r.days.length ? `<section class="card"><div class="section-title"><h2>Po dňoch</h2><span class="hint">kto robil uzávierku, opravy a poznámky</span></div><div class="fin-wrap"><table id="tbl-revenue">
-        <thead><tr><th></th><th class="num">Spolu</th><th class="num">Karta</th><th class="num">Hotovosť</th><th class="num">QR kód</th><th></th><th></th></tr></thead><tbody>${dayRows}</tbody></table></div></section>` : ''}</div>`;
+        <thead><tr><th></th><th class="num">Spolu</th><th class="num">Karta</th><th class="num">Hotovosť</th><th class="num">QR kód</th><th class="num">Faktúra</th><th></th><th></th></tr></thead><tbody>${dayRows}</tbody></table></div></section>` : ''}</div>`;
     out.querySelectorAll('[data-rv-edit]').forEach((b) => { b.onclick = () => { const [d, rid] = b.dataset.rvEdit.split('|'); adminRevenueDialog(r.days.flatMap((x) => x.rooms).find((x) => x.day === d && String(x.roomId) === rid)); }; });
     out.querySelectorAll('[data-rv-log]').forEach((b) => { b.onclick = async () => {
       const [d, rid] = b.dataset.rvLog.split('|');
       try {
         const lg = (await api(`/api/admin/revenues/${d}/${rid}/log`)).log;
         const A = { zapis: 'Zápis', oprava: 'Oprava', zmazanie: 'Zmazanie' };
-        await modal({ title: 'Záznam zmien tržby', okText: 'Zavrieť', cancelText: 'Späť', body: `<div class="fin-wrap"><table><thead><tr><th>Kedy</th><th>Kto</th><th>Akcia</th><th class="num">Spolu</th><th class="num">Karta</th><th class="num">Hotov.</th><th class="num">QR</th></tr></thead><tbody>
-          ${lg.map((x) => `<tr><td>${esc(fmtTime(x.at))}</td><td>${esc(x.who || '')}${x.closedBy ? `<div class="hint">uzávierka: ${esc(x.closedBy)}</div>` : ''}</td><td>${esc(A[x.action] || x.action)}</td><td class="num">${eur(x.total)}</td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td></tr>`).join('')}</tbody></table></div>` });
+        await modal({ title: 'Záznam zmien tržby', okText: 'Zavrieť', cancelText: 'Späť', body: `<div class="fin-wrap"><table><thead><tr><th>Kedy</th><th>Kto</th><th>Akcia</th><th class="num">Spolu</th><th class="num">Karta</th><th class="num">Hotov.</th><th class="num">QR</th><th class="num">Faktúra</th></tr></thead><tbody>
+          ${lg.map((x) => `<tr><td>${esc(fmtTime(x.at))}</td><td>${esc(x.who || '')}${x.closedBy ? `<div class="hint">uzávierka: ${esc(x.closedBy)}</div>` : ''}</td><td>${esc(A[x.action] || x.action)}</td><td class="num">${eur(x.total)}</td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td><td class="num">${eur(x.invoice)}</td></tr>`).join('')}</tbody></table></div>` });
       } catch (e) { handleError(e); }
     }; });
   }
@@ -1881,7 +1882,7 @@
   async function adminRevenueDialog(rec) {
     const today = (S.staff && S.staff.day) || isoDay(new Date());
     const rooms = (S.staff && S.staff.rooms || []).filter((r) => r.active !== false);
-    const v = (k) => (rec ? String(rec[k]).replace('.', ',') : '');
+    const v = (k) => (rec ? String(rec[k] ?? 0).replace('.', ',') : '');
     const res = await modal({
       title: rec ? `Opraviť tržbu – ${rec.roomName}, ${fmtDay(rec.day)}` : 'Doplniť / opraviť tržbu',
       okText: 'Uložiť', okClass: 'btn-primary',
@@ -1904,7 +1905,7 @@
       onOk: async (root) => {
         const g = (k) => root.querySelector('#ar-' + k).value.trim();
         const day = rec ? rec.day : g('day'), roomId = rec ? rec.roomId : g('room');
-        return api(`/api/admin/revenues/${day}/${roomId}`, { method: 'PUT', body: { total: g('total'), card: g('card'), cash: g('cash'), qr: g('qr'), note: g('note'), closedBy: g('who') } });
+        return api(`/api/admin/revenues/${day}/${roomId}`, { method: 'PUT', body: { total: g('total'), card: g('card'), cash: g('cash'), qr: g('qr'), invoice: g('invoice'), note: g('note'), closedBy: g('who') } });
       },
     });
     if (res) { toast('Tržba je uložená.', 'ok'); loadRevenue(true); }
@@ -1912,9 +1913,9 @@
   function revenueCsv() {
     const r = S.revData; if (!r) return;
     const n = (x) => String(x).replace('.', ',');
-    const lines = [['Deň', 'Pokladňa (ambulancia)', 'Spolu €', 'Karta €', 'Hotovosť €', 'QR kód €', 'Uzávierku robil', 'Lekár', 'Poznámka'].join(';')];
+    const lines = [['Deň', 'Pokladňa (ambulancia)', 'Spolu €', 'Karta €', 'Hotovosť €', 'QR kód €', 'Faktúra €', 'Uzávierku robil', 'Lekár', 'Poznámka'].join(';')];
     for (const d of [...r.days].reverse()) for (const x of d.rooms)
-      lines.push([x.day, x.roomName, n(x.total), n(x.card), n(x.cash), n(x.qr), x.closedBy || '', x.doctor || '', (x.note || '').replace(/[;\n]/g, ' ')].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'));
+      lines.push([x.day, x.roomName, n(x.total), n(x.card), n(x.cash), n(x.qr), n(x.invoice ?? 0), x.closedBy || '', x.doctor || '', (x.note || '').replace(/[;\n]/g, ' ')].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'));
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `trzby-${r.from}-${r.to}.csv`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);

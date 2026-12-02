@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS revenues (
   card       INTEGER NOT NULL,
   cash       INTEGER NOT NULL,
   qr         INTEGER NOT NULL,
+  invoice    INTEGER NOT NULL DEFAULT 0,
   note       TEXT,
   nurse      TEXT,
   doctor     TEXT,
@@ -143,6 +144,7 @@ CREATE TABLE IF NOT EXISTS revenue_shifts (
   card       INTEGER NOT NULL,
   cash       INTEGER NOT NULL,
   qr         INTEGER NOT NULL,
+  invoice    INTEGER NOT NULL DEFAULT 0,
   note       TEXT,
   nurse      TEXT,
   doctor     TEXT,
@@ -328,6 +330,10 @@ function migrate(db) {
   // 2026-12-02 (Pali): smeny – riadok tržby môže existovať už po rannej smene, deň je ukončený až s day_closed = 1
   const rvcols = db.prepare('PRAGMA table_info(revenues)').all().map((c) => c.name);
   if (!rvcols.includes('day_closed')) db.exec('ALTER TABLE revenues ADD COLUMN day_closed INTEGER NOT NULL DEFAULT 1');
+  // 2026-12-02 (Pali): platba faktúrou so splatnosťou – staré zápisy bez faktúry = 0
+  if (!rvcols.includes('invoice')) db.exec('ALTER TABLE revenues ADD COLUMN invoice INTEGER NOT NULL DEFAULT 0');
+  const rscols = db.prepare('PRAGMA table_info(revenue_shifts)').all().map((c) => c.name);
+  if (!rscols.includes('invoice')) db.exec('ALTER TABLE revenue_shifts ADD COLUMN invoice INTEGER NOT NULL DEFAULT 0');
   const ucols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   // v2.1: konto sestry je priradené k pracovisku (ambulancii); null = všetky pracoviská
   if (!ucols.includes('room_id')) db.exec('ALTER TABLE users ADD COLUMN room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL');
