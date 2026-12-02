@@ -367,14 +367,42 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     ok('história dňa so stavmi a priebehom');
 
     // 11b. 2026-11-17: Ukončiť deň, ambulancia bez lekára, hlasitosť vyvolania
+    // 2026-12-02 (Pali): dva kroky – 1) Ukončiť prijímanie (len táto ambulancia), 2) Ukončiť deň so zápisom tržby
     await A.click('.tab[data-view=queue]');
+    assert.equal((await A.textContent('#btn-day-end')).trim(), '🏁 Ukončiť prijímanie');
     await A.click('#btn-day-end');
-    // 2026-11-27 (Pali): neukončený (vyvolaný) pacient → upozornenie v okne ukončenia dňa
+    // 2026-11-27 (Pali): neukončený (vyvolaný) pacient → upozornenie v okne
     const openN = await A.evaluate(async () => (await (await fetch('/api/staff/state')).json()).tickets.filter((t) => t.status === 'called').length);
-    if (openN) { await A.locator('.day-end-open', { hasText: 'Neukončení pacienti' }).waitFor(); assert.equal(await A.textContent('#m-ok'), 'Aj tak ukončiť deň'); await shot(A, '26a-ukoncenie-dna-neukonceny'); }
+    if (openN) { await A.locator('.day-end-open', { hasText: 'Neukončení pacienti' }).waitFor(); assert.equal(await A.textContent('#m-ok'), 'Aj tak ukončiť prijímanie'); await shot(A, '26a-ukoncenie-dna-neukonceny'); }
     else assert.equal(await A.locator('.day-end-open').count(), 0);
     await A.click('#m-ok');
-    // 2026-11-23 (Pali): poďakovanie s ohňostrojom pre toho, kto deň ukončil
+    await toastWith(A, /prijímanie pacientov je ukončené/);
+    await A.locator('.alert.day-end', { hasText: 'prijímanie pacientov je ukončené' }).waitFor();
+    // kým prijíma iná ambulancia so zadaným lekárom, tablet vydáva čísla ďalej
+    const st1 = await A.evaluate(async () => (await (await fetch('/api/staff/state')).json()));
+    const otherWorking = st1.rooms.some((r) => r.active !== false && !st1.intakeEnded[r.id] && !st1.roomsClosed.includes(r.id) && st1.doctors[r.id]);
+    assert.equal(!!(await display()).dayEnd, !otherWorking);
+    await shot(A, '10-prijimanie-ukoncene');
+    await A.locator('.alert.day-end').getByRole('button', { name: 'Obnoviť príjem' }).click(); await A.click('#m-ok');
+    await toastWith(A, /opäť otvorený/);
+    assert.equal((await display()).dayEnd, null);
+    await A.locator('#btn-day-end', { hasText: 'Ukončiť prijímanie' }).click(); await A.click('#m-ok');
+    await toastWith(A, /prijímanie pacientov je ukončené/);
+    // krok 2 – povinná tržba, súčet musí sedieť, potvrdenie mena
+    await A.locator('#btn-day-end', { hasText: 'Ukončiť deň' }).click();
+    await A.locator('#rev-total').waitFor();
+    await A.click('#m-ok');
+    await A.locator('#m-err', { hasText: 'celkovú tržbu' }).waitFor();
+    await A.fill('#rev-total', '1250,50'); await A.fill('#rev-card', '800'); await A.fill('#rev-cash', '400,50'); await A.fill('#rev-qr', '40');
+    await A.locator('#rev-check.bad', { hasText: 'nesedí' }).waitFor();
+    await A.click('#m-ok');
+    await A.locator('#m-err', { hasText: 'nesedí' }).waitFor();
+    await A.fill('#rev-qr', '50');
+    await A.locator('#rev-check.ok', { hasText: 'Súčet sedí' }).waitFor();
+    if (await A.locator('#rev-who-no').count()) { await A.click('#rev-who-no'); }
+    await A.fill('#rev-who', 'Sestra Testová');
+    await shot(A, '27-ukoncit-den-trzba');
+    await A.click('#m-ok');
     await A.locator('#fin #fin-title', { hasText: 'deň je za tebou' }).waitFor();
     assert.equal(await A.locator('#fin .fin-tile').count(), 3);
     assert.match(await A.locator('#fin .fin-lead').innerText(), /^Ďakujeme(, \S+)?\. Dnes máš za sebou \d+ pacient/);
@@ -383,13 +411,29 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await shot(A, '26-ukoncenie-dna-ohnostroj');
     await A.click('#fin-close');
     await A.locator('#fin').waitFor({ state: 'detached' });
-    await toastWith(A, /Deň je ukončený/);
-    await A.locator('.alert.day-end').waitFor();
-    assert.ok((await display()).dayEnd, 'TV vie o ukončení dňa');
-    assert.equal((await kiosk()).error.code, 'DAY_ENDED', 'tablet nevydá číslo');
-    await shot(A, '10-den-ukonceny');
-    await A.locator('.alert.day-end').getByRole('button', { name: 'Obnoviť príjem' }).click(); await A.click('#m-ok');
-    await toastWith(A, /opäť otvorený/);
+    await toastWith(A, /deň je ukončený, tržba 1\s?250,50 € zapísaná/);
+    await A.locator('.alert.day-end', { hasText: 'tržba zapísaná' }).waitFor();
+    await A.locator('#btn-day-end', { hasText: '✅ Deň ukončený' }).waitFor();
+    // oprava tržby – okno má predvyplnené sumy a meno
+    await A.click('#btn-day-end');
+    assert.equal(await A.inputValue('#rev-total'), '1250,5');
+    assert.equal(await A.textContent('#rev-who-name'), 'Sestra Testová');
+    await A.click('#m-cancel');
+    // správca: karta Tržby
+    await A.click('.tab[data-view=revenue]');
+    await A.locator('.rv-kpi.rv-main', { hasText: '1 250,50 €' }).waitFor();
+    await A.locator('#tbl-revenue', { hasText: 'Sestra Testová' }).waitFor();
+    await A.locator('.rv-chart svg rect').first().waitFor();
+    await shot(A, '28-trzby-spravca');
+    // test pokračuje s otvorenou ambulanciou – záznam zmaže správca a príjem sa obnoví
+    await A.evaluate(async () => {
+      const st = await (await fetch('/api/staff/state')).json();
+      const rid = Object.keys(st.revenueDone)[0];
+      await fetch(`/api/admin/revenues/${st.day}/${rid}`, { method: 'DELETE' });
+      await fetch('/api/staff/day-end', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ended: false, roomId: Number(rid) }) });
+    });
+    await A.click('.tab[data-view=queue]');
+    await A.locator('#btn-day-end', { hasText: 'Ukončiť prijímanie' }).waitFor();
     assert.equal((await display()).dayEnd, null);
     await A.selectOption('#room', { label: 'Ambulancia č. 2' });
     await A.click('#btn-doctor'); await A.locator('#m-closed').click();
@@ -409,7 +453,7 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await toastWith(A, /Nastavenia boli uložené/);
     assert.equal((await display()).soundVolume, 170);
     await shot(A, '12-hlasitost');
-    ok('Ukončiť deň (tablet nevydá číslo) a obnovenie; ambulancia „dnes neordinuje nikto“; posuvník hlasitosti');
+    ok('Ukončiť prijímanie a obnovenie, Ukončiť deň s povinnou tržbou a menom, karta Tržby; ambulancia „dnes neordinuje nikto“; posuvník hlasitosti');
 
     // 11c. 2026-11-17: dva kroky – sestra, potom lekár (TV ukáže najprv sestru, potom lekára)
     await A.click('.tab[data-view=queue]');

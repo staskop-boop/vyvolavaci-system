@@ -91,14 +91,16 @@
     if (S.user.role === 'admin') {
       const td = isoDay(new Date());
       const { from, to } = periodRange();
-      let docToday = null, nurseWeek = null, week = null, weekErr = null, work = null, workErr = null;
-      [docToday, nurseWeek, week, work] = await Promise.all([
+      let docToday = null, nurseWeek = null, week = null, weekErr = null, work = null, workErr = null, finToday = null, finMonth = null;
+      [docToday, nurseWeek, week, work, finToday, finMonth] = await Promise.all([
         api(`/api/admin/stats?from=${td}&to=${td}&groupBy=doctor`).catch(() => null),
         api(`/api/admin/stats?from=${from}&to=${to}&groupBy=nurse`).catch(() => null),
         api(`/api/admin/stats?from=${from}&to=${to}&groupBy=doctor`).catch((e) => { weekErr = e.message; return null; }),
-        api(`/api/admin/work-days?from=${from}&to=${to}`).catch((e) => { workErr = e.message; return null; })]);
+        api(`/api/admin/work-days?from=${from}&to=${to}`).catch((e) => { workErr = e.message; return null; }),
+        api(`/api/admin/revenues?from=${td}&to=${td}`).catch(() => null),
+        api(`/api/admin/revenues?from=${td.slice(0, 8)}01&to=${td}`).catch(() => null)]);
       if (seq !== statsSeq) return;   // medzitým sa prepnulo obdobie – výsledok patrí novšiemu dopytu
-      Object.assign(S, { docToday, nurseWeek, week, weekErr, work, workErr });
+      Object.assign(S, { docToday, nurseWeek, week, weekErr, work, workErr, finToday, finMonth });
     }
     if (seq !== statsSeq) return;
     render();
@@ -136,6 +138,7 @@
       ${renderOnline(st)}
       ${renderRooms(st, w, c)}
       ${renderWaiting(st, w)}
+      ${renderFinance(st)}
       ${renderToday()}
       ${renderWeek()}
       ${renderWork()}
@@ -145,6 +148,29 @@
   }
 
   const pac = (n) => (n === 1 ? 'pacienta' : 'pacientov');
+
+  // ---------- 2026-12-02 (Pali): Financie – dnešná tržba všetkých pokladní (ambulancií) a súčet za mesiac ----------
+  const eur = (x) => Number(x || 0).toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  function renderFinance(st) {
+    if (!S.user || S.user.role !== 'admin' || !S.finToday) return '';
+    const t = S.finToday, m = S.finMonth;
+    const rooms = t.days.length ? t.days[0].rooms : [];
+    const ended = st.revenueDone || {}, intake = st.intakeEnded || {};
+    const active = (st.rooms || []).filter((r) => r.active !== false && !(st.roomsClosed || []).includes(r.id) && ((st.doctors || {})[r.id] || ended[r.id] || intake[r.id]));
+    const status = active.map((r) => { const x = rooms.find((y) => y.roomId === r.id);
+      return `<tr><td>${esc(r.name)}${x && x.closedBy ? `<div class="hint">uzávierka: ${esc(x.closedBy)}</div>` : ''}</td><td class="num">${x ? `<b>${eur(x.total)}</b>` : intake[r.id] ? '<span class="hint">prijímanie ukončené</span>' : '<span class="hint">ešte pracuje</span>'}</td>
+        <td class="num">${x ? eur(x.card) : ''}</td><td class="num">${x ? eur(x.cash) : ''}</td><td class="num">${x ? eur(x.qr) : ''}</td></tr>`; }).join('');
+    return `<section class="card" id="financie"><h2>Financie</h2>
+      <div class="kpis">
+        <div class="kpi"><b>${eur(t.total.total)}</b><span>tržba dnes · všetky pokladne</span><small>${rooms.length} z ${Math.max(active.length, rooms.length)} uzavretých</small></div>
+        ${m ? `<div class="kpi"><b>${eur(m.total.total)}</b><span>tento mesiac</span><small>priemer ${eur(m.avgPerDay)} / deň</small></div>` : ''}
+        <div class="kpi"><b>${eur(t.total.card)}</b><span>💳 karta dnes</span></div>
+        <div class="kpi"><b>${eur(t.total.cash)}</b><span>💶 hotovosť dnes</span></div>
+        <div class="kpi"><b>${eur(t.total.qr)}</b><span>📱 QR kód dnes</span></div>
+      </div>
+      ${status ? `<div class="scroll"><table class="tbl"><thead><tr><th>Pokladňa</th><th class="num">Spolu</th><th class="num">Karta</th><th class="num">Hotov.</th><th class="num">QR</th></tr></thead><tbody>${status}</tbody></table></div>` : ''}
+      <p class="hint">Tržbu zapisuje sestra pri „Ukončiť deň“. Podrobné štatistiky a grafy: Sestra → Tržby.</p></section>`;
+  }
 
   // ---------- 2026-12-01 (Pali): kto je práve prihlásený na ambulancii (sestry aj lekári) ----------
   const KIND = { doctor: 'lekár', nurse: 'sestra', staff: 'personál', room: 'počítač ambulancie', admin: 'správca' };

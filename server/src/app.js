@@ -164,6 +164,11 @@ function createServer(opts = {}) {
     if (!manazerOk(req)) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Neplatný kľúč manažérskeho prehľadu.' } });
     res.json(store.manazerPrehlad(req.query.day ? String(req.query.day) : null, req.query.trend ?? 14));
   });
+  // 2026-12-02 (Pali): položka Financie v manažérskom prehľade – denné tržby (rovnaký kľúč ako Prehľad dňa)
+  app.get('/api/manazer/financie', rateLimiter(60), (req, res) => {
+    if (!manazerOk(req)) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Neplatný kľúč manažérskeho prehľadu.' } });
+    res.json(store.revenues(String(req.query.from || ''), String(req.query.to || '')));
+  });
   app.get('/api/public/config', (req, res) => res.json(store.publicConfig()));
   // 2026-12-02 (Pali): ?tv=2 = druhá obrazovka (Amb. 3 a USG); bez parametra doterajšia TV v čakárni Amb. 1 a 2
   const tvNo = (v) => (String(v) === '2' ? 2 : 1);
@@ -236,7 +241,10 @@ function createServer(opts = {}) {
   app.post('/api/staff/rooms/:id/doctor', requireNurse, (req, res) => res.json(store.setDoctor(id(req), req.body?.name, req.user.id)));
   app.post('/api/staff/rooms/:id/nurse', requireNurse, (req, res) => res.json(store.setNurse(id(req), req.body?.name, req.user.id)));
   app.post('/api/staff/rooms/:id/closed', requireNurse, (req, res) => res.json(store.setRoomClosed(id(req), !!req.body?.closed, req.user.id)));
-  app.post('/api/staff/day-end', requireNurse, (req, res) => res.json(store.setDayEnd(!!req.body?.ended, req.user)));
+  app.post('/api/staff/day-end', requireNurse, (req, res) => res.json(store.setDayEnd(!!req.body?.ended, req.user, req.body?.roomId ?? null)));
+  // 2026-12-02 (Pali): „Ukončiť deň“ so zápisom tržby (sestra len dnes, za svoju ambulanciu)
+  app.get('/api/staff/rooms/:id/revenue', requireNurse, (req, res) => res.json(store.todayRevenue(id(req))));
+  app.post('/api/staff/rooms/:id/revenue', requireNurse, (req, res) => res.json(store.saveRevenue(id(req), req.body || {}, req.user)));
   app.post('/api/staff/rooms/:id/delay', requireStaff, (req, res) => res.json(store.setRoomDelay(id(req), req.body?.minutes ?? null, req.body?.text)));
   app.post('/api/staff/tickets/:id/room', requireNurse, (req, res) => res.json(store.setHomeRoom(id(req), req.body?.roomId ?? null, req.user.id, req.body?.stage)));
   app.post('/api/staff/tickets/:id/edit', requireNurse, (req, res) => res.json(store.editTicket(id(req), req.body || {}, req.user.id)));
@@ -261,6 +269,11 @@ function createServer(opts = {}) {
   app.get('/api/admin/stats', requireAdmin, (req, res) => res.json(store.doctorStats(String(req.query.from || ''), String(req.query.to || ''),
     ['doctor', 'nurse', 'room', 'type'].includes(req.query.groupBy) ? req.query.groupBy : 'doctor')));
   // Záloha databázy na stiahnutie (len správca) – používa sa pri presune na iný server (deploy/lokalny/prenos-udajov.sh).
+  // 2026-12-02 (Pali): evidencia tržieb – prehľad, oprava a doplnenie spätne, záznam zmien
+  app.get('/api/admin/revenues', requireAdmin, (req, res) => res.json(store.revenues(String(req.query.from || ''), String(req.query.to || ''))));
+  app.put('/api/admin/revenues/:day/:room', requireAdmin, (req, res) => res.json(store.saveRevenue(Number(req.params.room), req.body || {}, req.user, { day: String(req.params.day) })));
+  app.delete('/api/admin/revenues/:day/:room', requireAdmin, (req, res) => res.json(store.deleteRevenue(String(req.params.day), Number(req.params.room), req.user)));
+  app.get('/api/admin/revenues/:day/:room/log', requireAdmin, (req, res) => res.json({ log: store.revenueLog(req.params.day, req.params.room) }));
   app.get('/api/admin/backup', requireAdmin, (req, res, next) => {
     const tmp = path.join(config.dataDir, `prenos-${Date.now().toString(36)}.db`);
     try { database.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`); } catch (e) { return next(e); }
