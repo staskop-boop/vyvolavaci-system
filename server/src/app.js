@@ -170,11 +170,13 @@ function createServer(opts = {}) {
     res.json(store.revenues(String(req.query.from || ''), String(req.query.to || '')));
   });
   app.get('/api/public/config', (req, res) => res.json(store.publicConfig()));
-  app.get('/api/display/state', (req, res) => res.json(store.displayState()));
+  // 2026-12-02 (Pali): ?tv=2 = druhá obrazovka (Amb. 3 a USG); bez parametra doterajšia TV v čakárni Amb. 1 a 2
+  const tvNo = (v) => (String(v) === '2' ? 2 : 1);
+  app.get('/api/display/state', (req, res) => res.json(store.displayState(tvNo(req.query.tv))));
   app.get('/api/display/news', (req, res) => res.json(news.publicState()));
   app.get('/api/display/weather', (req, res) => res.json(weather.publicState()));
   app.post('/api/kiosk/tickets', rateLimiter(opts.kioskRateLimit || 60), wrap(async (req, res) => {
-    const r = await store.register(req.body?.requestId, req.body?.deviceId);
+    const r = await store.register(req.body?.requestId, req.body?.deviceId, req.body?.reasonId);
     res.status(r.duplicate ? 200 : 201).json(r);
   }));
 
@@ -233,7 +235,7 @@ function createServer(opts = {}) {
   app.post('/api/staff/tickets/:id/requeue', requireStaff, (req, res) => res.json(store.requeue(id(req), req.user.id)));
   app.post('/api/staff/tickets/:id/reprint', requireNurse, wrap(async (req, res) => res.json(await store.reprint(id(req), req.user.id))));
   app.post('/api/staff/cards', requireNurse, (req, res) => res.status(201).json(store.registerCard(req.body?.cardNo, req.body?.plannedTime, req.user.id,
-    req.body && 'roomId' in req.body ? req.body.roomId : req.user.roomId, req.body?.staffNote, req.body?.patientType, req.body?.stage)));
+    req.body && 'roomId' in req.body ? req.body.roomId : req.user.roomId, req.body?.staffNote, req.body?.patientType, req.body?.stage, req.body?.screen)));
   app.post('/api/staff/tickets/:id/note', requireNurse, (req, res) => res.json(store.setStaffNote(id(req), req.body || {}, req.user.id)));
   app.post('/api/staff/announcement', requireNurse, (req, res) => res.json(store.setAnnouncement(req.body?.text, req.user)));
   app.post('/api/staff/rooms/:id/doctor', requireNurse, (req, res) => res.json(store.setDoctor(id(req), req.body?.name, req.user.id)));
@@ -364,6 +366,7 @@ function createServer(opts = {}) {
   app.put('/api/admin/users/:id', requireAdmin, (req, res) => userResult(res, auth.updateUser(id(req), req.body || {}, req.user.id)));
   app.get('/api/admin/rooms', requireAdmin, (req, res) => res.json({ rooms: store.listRooms() }));
   app.post('/api/admin/rooms', requireAdmin, (req, res) => res.status(201).json(store.createRoom(req.body)));
+  app.post('/api/admin/rooms/second-screen', requireAdmin, (req, res) => res.json(store.enableSecondScreen()));
   app.put('/api/admin/rooms/:id', requireAdmin, (req, res) => res.json(store.updateRoom(id(req), req.body)));
   app.delete('/api/admin/rooms/:id', requireAdmin, (req, res) => res.json(store.deleteRoom(id(req))));
   app.post('/api/admin/password', requireAdmin, (req, res) => {
@@ -441,6 +444,7 @@ function createServer(opts = {}) {
       const token = parseCookies(req.headers.cookie)[COOKIE];
       if (channel === 'staff' && !auth.check(token)) { ws.close(4401, 'unauthorized'); return; }
       ws.channel = channel; ws.token = token; ws.alive = true;
+      ws.screen = tvNo(url.searchParams.get('tv'));
       // obrazovka a tablet (kanál display) identifikátor nikdy nedostanú; kanál staff len prihlásený personál
       const su = channel === 'staff' ? auth.check(token) : null;
       ws.withNote = channel === 'staff' && seesNote(su);
@@ -488,7 +492,7 @@ function createServer(opts = {}) {
   function send(ws, obj) { if (ws.readyState === 1) ws.send(typeof obj === 'string' ? obj : JSON.stringify(obj)); }
   function sendState(ws) {
     if (ws.channel === 'staff') send(ws, { type: 'staff.state', rev: store.rev, state: store.staffState({ withNote: ws.withNote }) });
-    else send(ws, { type: 'display.state', rev: store.rev, state: store.displayState() });
+    else send(ws, { type: 'display.state', rev: store.rev, state: store.displayState(ws.screen) });
   }
 
   // Zmeny zlučujeme (25 ms), aby sa pri dávke zmien neposielal stav viackrát.
@@ -499,7 +503,7 @@ function createServer(opts = {}) {
     pending = setTimeout(() => {
       pending = null;
       const skipDisplay = onlyOnline; onlyOnline = true;   // zmena prihlásených sa obrazovky a tabletu netýka
-      const disp = skipDisplay ? null : JSON.stringify({ type: 'display.state', rev: store.rev, state: store.displayState() });
+      const disp = {};   // podľa obrazovky (1 / 2) – počíta sa len pre obrazovky, ktoré sú pripojené
       const staff = {};   // podľa seesNote(konto) – stav s identifikátormi alebo bez nich
       for (const ws of clients) {
         if (ws.channel === 'staff') {
@@ -508,14 +512,19 @@ function createServer(opts = {}) {
           const k = ws.withNote = seesNote(u);
           staff[k] = staff[k] || JSON.stringify({ type: 'staff.state', rev: store.rev, state: store.staffState({ withNote: k }) });
           send(ws, staff[k]);
-        } else if (disp) send(ws, disp);
+        } else if (!skipDisplay) {
+          disp[ws.screen] = disp[ws.screen] || JSON.stringify({ type: 'display.state', rev: store.rev, state: store.displayState(ws.screen) });
+          send(ws, disp[ws.screen]);
+        }
       }
     }, 25);
   });
   store.on('change', (kind) => { if (kind === 'settings' && opts.news !== false) { news.refresh().catch(() => {}); weather.refresh().catch(() => {}); } });
   store.on('call', (call) => {
     const msg = JSON.stringify({ type: 'call', call });
-    for (const ws of clients) send(ws, msg);
+    // vyvolanie zaznie len na obrazovke, ku ktorej ambulancia patrí (personál dostane všetky)
+    const scr = store.screenOfRoom(call.roomId);
+    for (const ws of clients) if (ws.channel === 'staff' || ws.screen === scr) send(ws, msg);
   });
 
   const timers = [

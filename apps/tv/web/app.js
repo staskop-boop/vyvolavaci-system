@@ -30,6 +30,9 @@
   const params = new URLSearchParams(location.search);
   // režim „okna“: prehrávač je samostatné okno nad TV zónou → vložený prehrávač sa nenačíta, aj keď je nastavený
   const zoneEmpty = params.get('zona') === 'prazdna';
+  // 2026-12-02 (Pali): druhá čakáreň – /obrazovka/?tv=2 ukazuje len Ambulanciu č. 3 a USG (bez parametra doterajšia TV Amb. 1, 2)
+  const tvNo = params.get('tv') === '2' ? 2 : 1;
+  const tvQuery = tvNo === 2 ? 'tv=2' : '';
   if (zoneEmpty) document.body.classList.add('zone-empty');
   let state = null;
   let clockOffset = 0;   // serverový čas − lokálny čas (TV nemusí mať presné hodiny)
@@ -766,6 +769,7 @@
 
   AdNa.connect('display', {
     device: 'tv',
+    query: tvQuery,
     onStatus: (s) => setOnline(s === 'online'),
     onMessage: (m) => {
       health.lastMessageAt = Date.now();
@@ -776,7 +780,7 @@
     },
   });
   // Prvé načítanie aj cez HTTP (rýchlejšie zobrazenie, kým sa pripojí WebSocket).
-  AdNa.api('/api/display/state').then((s) => { if (!state) render(s); health.ok = true; loadWeather(); }).catch(() => {});
+  AdNa.api('/api/display/state' + (tvQuery ? '?' + tvQuery : '')).then((s) => { if (!state) render(s); health.ok = true; loadWeather(); }).catch(() => {});
 
   // Zvuk: v aplikácii je automatické prehrávanie povolené; v prehliadači skúsime a prípadne ukážeme výzvu.
   audio();

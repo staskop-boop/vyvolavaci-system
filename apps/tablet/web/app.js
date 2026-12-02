@@ -40,23 +40,53 @@
       const c = await api('/api/public/config', { timeoutMs: 5000 });
       config = { ...config, ...c };
       if (c.ticketInstruction) $('instruction').textContent = c.ticketInstruction;
+      renderReasons(c.kioskReasons);
     } catch { /* ponecháme posledné známe nastavenia */ }
   }
 
+  // 2026-12-02 (Pali): pacient si vyberie, s čím prichádza (varixy, hemoroidy, USG…) – podľa toho ho server zaradí do správnej ambulancie
+  let reasonsKey = '';
+  function renderReasons(list) {
+    const reasons = Array.isArray(list) && list.length ? list : null;
+    const key = JSON.stringify(reasons);
+    if (key === reasonsKey) return;
+    reasonsKey = key;
+    const box = $('reasons');
+    box.innerHTML = '';
+    if (reasons) {
+      const q = document.createElement('p');
+      q.className = 'reasons-q';
+      q.textContent = 'S čím prichádzate? Ťuknite na jednu možnosť.';
+      box.appendChild(q);
+      for (const r of reasons) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'reason-btn'; b.dataset.reason = r.id; b.textContent = r.label;
+        b.addEventListener('pointerdown', (e) => { e.preventDefault(); register(false, r.id); });
+        b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); register(false, r.id); } });
+        box.appendChild(b);
+      }
+    }
+    box.hidden = !reasons;
+    $('btn-register').hidden = !!reasons;
+    document.querySelector('#screen-start .lead').textContent = reasons
+      ? 'Vitajte. Prihláste sa do poradia výberom, s čím prichádzate.'
+      : 'Vitajte. Prihláste sa do poradia stlačením tlačidla.';
+  }
+
   // ---------- registrácia ----------
-  async function register(resume) {
+  async function register(resume, reasonId) {
     if (locked && !resume) return;
     locked = true;
     $('btn-register').disabled = true;
     let pending = loadPending();
-    if (!pending) { pending = { requestId: uuid(), startedAt: Date.now() }; savePending(pending); }
+    if (!pending) { pending = { requestId: uuid(), startedAt: Date.now(), reasonId: reasonId || null }; savePending(pending); }
     show('busy');
     $('busy-text').textContent = 'Prideľujem poradové číslo…';
 
     for (let attempt = 0; ; attempt++) {
       try {
         const r = await api('/api/kiosk/tickets', {
-          body: { requestId: pending.requestId, deviceId: deviceId() },
+          body: { requestId: pending.requestId, deviceId: deviceId(), ...(pending.reasonId ? { reasonId: pending.reasonId } : {}) },
           timeoutMs: 20000, // server môže čakať na tlačiareň
         });
         clearPending();

@@ -283,6 +283,10 @@ function migrate(db) {
   if (!cols.includes('home_room_id')) db.exec('ALTER TABLE tickets ADD COLUMN home_room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL');
   // 2026-11-30 (Pali): pacient mimo časových štatistík (napr. odložený – čaká na zákrok); hodnota = dôvod, NULL = počíta sa
   if (!cols.includes('stats_off')) db.exec('ALTER TABLE tickets ADD COLUMN stats_off TEXT');
+  // 2026-12-02 (Pali): druhá čakáreň – spoločný pacient (bez ambulancie) patrí k obrazovke 1 (Amb. 1, 2) alebo 2 (Amb. 3, USG);
+  // NULL = obrazovka 1 (všetky doterajšie čísla). visit_reason = s čím pacient prišiel (výber v kiosku), bez osobných údajov.
+  if (!cols.includes('screen')) db.exec('ALTER TABLE tickets ADD COLUMN screen INTEGER');
+  if (!cols.includes('visit_reason')) db.exec('ALTER TABLE tickets ADD COLUMN visit_reason TEXT');
   // v2.2: smer k ambulancii zo stredu čakárne (šípka na TV): right | left | straight | ''
   const rcols = db.prepare('PRAGMA table_info(rooms)').all().map((c) => c.name);
   if (!rcols.includes('direction')) {
@@ -291,6 +295,8 @@ function migrate(db) {
     db.exec("UPDATE rooms SET direction = 'right' WHERE name LIKE 'Ambulancia č. 1%'");
     db.exec("UPDATE rooms SET direction = 'left' WHERE name LIKE 'Ambulancia č. 2%'");
   }
+  // 2026-12-02 (Pali): obrazovka (TV), na ktorej sa ambulancia zobrazuje – 1 = doterajšia čakáreň (Amb. 1, 2), 2 = Amb. 3 a USG
+  if (!rcols.includes('screen')) db.exec('ALTER TABLE rooms ADD COLUMN screen INTEGER NOT NULL DEFAULT 1');
   // v3.2: lekár, ktorý ordinoval pri vyvolaní (pre štatistiky – zoznam lekárov v nastaveniach nie je historický)
   const ecols = db.prepare('PRAGMA table_info(ticket_events)').all().map((c) => c.name);
   if (!ecols.includes('doctor')) db.exec('ALTER TABLE ticket_events ADD COLUMN doctor TEXT');
