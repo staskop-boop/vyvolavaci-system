@@ -275,9 +275,11 @@ h2 { margin: 0; }
 .link-btn { display: block; margin: 18px auto 0; background: none; border: 0; font: 600 20px var(--font-body); color: var(--adna-grey); text-decoration: underline; cursor: pointer; }
 .link-btn:focus { outline: 3px solid var(--adna-red); }
 
+/* 2026-12-02: vločky, svetielka a pozdrav vianočnej témy idú aj pri „obmedziť pohyb“ – mini PC s Linuxom túto voľbu
+   hlási sám od seba (vypnuté animácie pracovnej plochy) a vločky sa na TV vôbec nezobrazovali. Obrazovka v čakárni
+   je kiosk, voľba systému tu nie je voľbou diváka; ostatné animácie sa naďalej tlmia. */
 @media (prefers-reduced-motion: reduce) {
-  .live-dot, .pulse, .kenburns, .cc-point, .greeting, .bulb, .flake, .tv-banner { animation: none !important; }
-  .flake { display: none; }
+  .live-dot, .pulse, .kenburns, .cc-point, .tv-banner { animation: none !important; }
 }
 /* 2026-11-18: pri piatich číslach v „Nasledujú“ sa text meškania prekrýval – čísla sa delia o šírku rovnomerne a text sa zalomí */
 .left:not(.calling) .chips .chip { flex: 1 1 0; min-width: 0; padding-left: 4px; padding-right: 4px; }
