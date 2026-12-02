@@ -247,6 +247,33 @@ async function step(name, fn) {
     await p2.close();
   });
 
+  // 2026-12-02 (Pali): kiosk s výberom „s čím prichádzate“ – hemoroidy idú na Amb. 3, USG na Amb. 4 (druhá TV)
+  await step('kiosk s výberom: hemoroidy → Ambulancia č. 3, tlačidlá namiesto „Prihlásiť sa“', async () => {
+    await api('PUT', '/api/admin/settings', { printer: { enabled: false } });
+    await api('POST', '/api/admin/rooms/second-screen', {});
+    const a3 = (await api('GET', '/api/admin/rooms')).rooms.find((r) => r.name === 'Ambulancia č. 3');
+    await api('POST', `/api/staff/rooms/${a3.id}/doctor`, { name: 'MUDr. Test Tri' });
+    await api('PUT', '/api/admin/settings', { kiosk: { reasonsEnabled: true } });
+    await page.goto(BASE + '/tablet/');
+    await page.locator('#reasons').waitFor({ state: 'visible' });
+    assert.ok(await page.locator('#btn-register').isHidden());
+    const labels = await page.locator('.reason-btn').allInnerTexts();
+    assert.ok(labels.includes('Hemoroidy') && labels.some((l) => /USG/.test(l)), labels.join(' | '));
+    await shot('8-vyber-dovodu');
+    await page.locator('.reason-btn', { hasText: 'Hemoroidy' }).tap();
+    await page.locator('#screen-result').waitFor({ state: 'visible' });
+    const code = await page.locator('#ticket-code').innerText();
+    const t = (await tickets()).find((x) => x.code === code);
+    assert.equal(t.homeRoomId, a3.id);
+    assert.equal(t.visitReason, 'Hemoroidy');
+    await page.locator('#btn-done').tap();
+    // vypnutie → späť jedno tlačidlo
+    await api('PUT', '/api/admin/settings', { kiosk: { reasonsEnabled: false } });
+    await page.goto(BASE + '/tablet/');
+    await page.locator('#btn-register').waitFor({ state: 'visible' });
+    assert.ok(await page.locator('#reasons').isHidden());
+  });
+
   await step('žiadne chyby JavaScriptu na stránke', async () => { assert.deepEqual(errors, []); });
 
   await api('PUT', '/api/admin/settings', { ticketDisplaySeconds: 15, printer: { enabled: false } });

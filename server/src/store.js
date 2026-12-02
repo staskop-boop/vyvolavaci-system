@@ -66,6 +66,22 @@ const DEFAULT_SETTINGS = {
     exclude: ['vražd', 'zavraž', 'zomrel', 'zahynul', 'úmrt', 'mŕtv', 'samovražd', 'teror', 'streľb', 'znásiln', 'killed', 'dead', 'murder'],
   },
   ticketInstruction: 'Posaďte sa, prosím, a sledujte obrazovku v čakárni.',
+  // 2026-12-02 (Pali): kiosk – pacient si vyberie, s čím prichádza, a podľa toho ide do radu ambulancií 1 a 2 (obrazovka 1),
+  // na Ambulanciu č. 3 (hemoroidy) alebo na USG (obrazovka 2). Kým je reasonsEnabled vypnuté, kiosk funguje ako doteraz.
+  // target: 'tv:1' / 'tv:2' = spoločný rad danej obrazovky, 'room:<id>' = konkrétna ambulancia, 'name:<časť názvu>' = ambulancia podľa názvu.
+  // Ak cieľová ambulancia dnes neordinuje (alebo nie je zapnutá), pacient ide do spoločného radu obrazovky 1.
+  kiosk: {
+    reasonsEnabled: false,
+    reasons: [
+      { id: 'varixy', label: 'Kŕčové žily (varixy)', target: 'tv:1' },
+      { id: 'nohy', label: 'Opuchy, bolesti alebo kŕče nôh', target: 'tv:1' },
+      { id: 'rana', label: 'Rana alebo vred na nohe', target: 'tv:1' },
+      { id: 'kontrola', label: 'Kontrola po zákroku', target: 'tv:1' },
+      { id: 'hemoroidy', label: 'Hemoroidy', target: 'name:Ambulancia č. 3' },
+      { id: 'usg', label: 'Ultrazvukové vyšetrenie (USG)', target: 'name:USG' },
+      { id: 'ine', label: 'Iné – poradí sestra', target: 'tv:1' },
+    ],
+  },
   printer: {
     enabled: false, host: '', port: 9100,
     encoding: 'ascii',     // 'ascii' = bez diakritiky (funguje všade), 'cp852' = slovenské znaky
@@ -322,6 +338,7 @@ class Store extends EventEmitter {
         if (r.key === 'printer') Object.assign(s.printer, v);
         else if (r.key === 'news') Object.assign(s.news, v);
         else if (r.key === 'voice') Object.assign(s.voice, v);
+        else if (r.key === 'kiosk') Object.assign(s.kiosk, v);
         else if (r.key === 'screen') { const w = { ...s.screen.weather, ...(v.weather || {}) }; Object.assign(s.screen, v); s.screen.weather = w; }
         else if (r.key in s) s[r.key] = v;
       } catch {}
@@ -423,6 +440,7 @@ class Store extends EventEmitter {
       if ('connectTimeoutMs' in p) np.connectTimeoutMs = clampInt(p.connectTimeoutMs, 500, 15000, 'Časový limit spojenia');
       if ('statusTimeoutMs' in p) np.statusTimeoutMs = clampInt(p.statusTimeoutMs, 200, 10000, 'Časový limit stavu');
     }
+    if ('kiosk' in patch) next.kiosk = this.normKiosk(patch.kiosk, cur.kiosk);
     tx(this.db, () => {
       const up = this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
       for (const [k, v] of Object.entries(next)) up.run(k, JSON.stringify(v));
@@ -431,14 +449,70 @@ class Store extends EventEmitter {
     return next;
   }
 
+  /** 2026-12-02: nastavenie výberu v kiosku (zoznam dôvodov návštevy a kam s nimi). */
+  normKiosk(v, cur) {
+    if (!v || typeof v !== 'object') throw bad('Chýba nastavenie kiosku.');
+    const out = { ...cur };
+    if ('reasonsEnabled' in v) out.reasonsEnabled = !!v.reasonsEnabled;
+    if ('reasons' in v) {
+      if (!Array.isArray(v.reasons) || v.reasons.length > 12) throw bad('Kiosk môže ponúkať najviac 12 možností.');
+      const ids = new Set();
+      out.reasons = v.reasons.map((r, i) => {
+        const label = str(r && r.label, 60, 'Názov možnosti v kiosku');
+        let id = String((r && r.id) || '').trim().slice(0, 30) || 'd' + (i + 1);
+        while (ids.has(id)) id += 'x';
+        ids.add(id);
+        const target = String((r && r.target) || 'tv:1');
+        if (!/^(tv:[12]|room:\d+|name:.{1,60})$/.test(target)) throw bad(`Neplatný cieľ pre „${label}“.`);
+        return { id, label, target };
+      });
+    }
+    if (out.reasonsEnabled && !out.reasons.length) throw bad('Zapnutý výber v kiosku potrebuje aspoň jednu možnosť.');
+    return out;
+  }
+
   // ---------- ambulancie ----------
-  listRooms({ activeOnly = false } = {}) {
+  roomRow(r) {
+    return r ? { id: r.id, name: r.name, sortOrder: r.sort_order, active: !!r.active, direction: r.direction || '', screen: r.screen || 1 } : null;
+  }
+  listRooms({ activeOnly = false, screen = null } = {}) {
     return this.db.prepare(`SELECT * FROM rooms ${activeOnly ? 'WHERE active = 1' : ''} ORDER BY sort_order, id`).all()
-      .map((r) => ({ id: r.id, name: r.name, sortOrder: r.sort_order, active: !!r.active, direction: r.direction || '' }));
+      .map((r) => this.roomRow(r)).filter((r) => screen == null || r.screen === screen);
   }
   getRoom(id) {
-    const r = this.db.prepare('SELECT * FROM rooms WHERE id = ?').get(Number(id));
-    return r ? { id: r.id, name: r.name, sortOrder: r.sort_order, active: !!r.active, direction: r.direction || '' } : null;
+    return this.roomRow(this.db.prepare('SELECT * FROM rooms WHERE id = ?').get(Number(id)));
+  }
+  /** Obrazovka (1 / 2), ku ktorej patrí ambulancia; neznáma ambulancia = 1. */
+  screenOfRoom(id) {
+    const r = id != null ? this.db.prepare('SELECT screen FROM rooms WHERE id = ?').get(Number(id)) : null;
+    return (r && r.screen) || 1;
+  }
+  normScreen(v) {
+    const n = v == null || v === '' ? 1 : Number(v);
+    if (n !== 1 && n !== 2) throw bad('Obrazovka môže byť 1 alebo 2.');
+    return n;
+  }
+  /**
+   * 2026-12-02: kam pôjde pacient z kiosku podľa vybraného dôvodu → { homeRoomId, screen, label }.
+   * Ambulancia, ktorá nie je zapnutá, dnes neordinuje alebo v nej nie je lekár, sa preskočí – pacient ide do spoločného radu obrazovky 1
+   * („prioritne na Amb. 3“ – keď tam dnes nikto nie je, pacienta vezme Amb. 1 alebo 2).
+   */
+  kioskTarget(reasonId) {
+    const k = this.getSettings().kiosk || {};
+    const def = { homeRoomId: null, screen: 1, label: null };
+    if (!k.reasonsEnabled || reasonId == null || reasonId === '') return def;
+    const reason = (k.reasons || []).find((r) => r.id === String(reasonId));
+    if (!reason) throw bad('Vyberte, prosím, s čím prichádzate.');
+    const closed = this.roomsClosedToday(), doctors = this.doctorsToday();
+    // ordinuje = zapnutá, dnes nie je „neordinuje“ a (ak sa vyžaduje) má zadaného lekára
+    const open = this.listRooms({ activeOnly: true }).filter((r) => !closed.includes(r.id) && (!this.requireStaff || doctors[r.id]));
+    const t = reason.target || 'tv:1';
+    let room = null;
+    if (t.startsWith('room:')) room = open.find((r) => r.id === Number(t.slice(5))) || null;
+    else if (t.startsWith('name:')) { const q = t.slice(5).toLowerCase(); room = open.find((r) => r.name.toLowerCase().includes(q)) || null; }
+    else if (t === 'tv:2' && open.some((r) => r.screen === 2)) return { homeRoomId: null, screen: 2, label: reason.label };
+    if (room) return { homeRoomId: room.id, screen: room.screen, label: reason.label };
+    return { ...def, label: reason.label };
   }
 
   // ---------- v2.2: lekár, ktorý dnes ordinuje v ambulancii (zadá sestra na začiatku dňa, dá sa meniť) ----------
@@ -523,7 +597,7 @@ class Store extends EventEmitter {
    * (ani poslať rovno k lekárovi), kým tam nie je dnes zadaný lekár. Inak by v štatistikách vznikol riadok „Lekár nebol zadaný“.
    * roomId = null (spoločný pacient, tablet) → stačí lekár v ktorejkoľvek ordinujúcej ambulancii.
    */
-  requireDoctor(roomId, { kiosk = false, action = 'add' } = {}) {
+  requireDoctor(roomId, { kiosk = false, action = 'add', screen = null } = {}) {
     if (!this.requireStaff) return;
     const doctors = this.doctorsToday();
     if (roomId != null) {
@@ -534,7 +608,8 @@ class Store extends EventEmitter {
         : 'Najprv zadajte lekára tlačidlom „⚠ Zadať lekára“, potom pridajte pacienta.'}`);
     }
     const closed = this.roomsClosedToday();
-    if (this.listRooms({ activeOnly: true }).some((r) => !closed.includes(r.id) && doctors[r.id])) return;
+    // 2026-12-02: spoločný pacient druhej obrazovky potrebuje lekára v niektorej jej ambulancii (screen = null → ktorákoľvek)
+    if (this.listRooms({ activeOnly: true, screen }).some((r) => !closed.includes(r.id) && doctors[r.id])) return;
     throw new AppError(409, 'NO_STAFF', kiosk
       ? 'Sestra ešte nezačala prijímať pacientov. Posaďte sa, prosím, a skúste to o chvíľu znova alebo sa obráťte na sestru.'
       : 'V žiadnej ambulancii nie je zadaný lekár. Najprv zadajte lekára tlačidlom „⚠ Zadať lekára“, potom pridajte pacienta.');
@@ -584,7 +659,7 @@ class Store extends EventEmitter {
     const name = str(b?.name, 60, 'Názov ambulancie');
     const max = this.db.prepare('SELECT COALESCE(MAX(sort_order),0) AS m FROM rooms').get().m;
     const sort = b?.sortOrder != null ? clampInt(b.sortOrder, 0, 999, 'Poradie') : max + 1;
-    const id = Number(this.db.prepare('INSERT INTO rooms (name, sort_order, active) VALUES (?,?,?)').run(name, sort, b?.active === false ? 0 : 1).lastInsertRowid);
+    const id = Number(this.db.prepare('INSERT INTO rooms (name, sort_order, active, screen) VALUES (?,?,?,?)').run(name, sort, b?.active === false ? 0 : 1, this.normScreen(b?.screen)).lastInsertRowid);
     this.changed('rooms');
     return this.getRoom(id);
   }
@@ -596,10 +671,36 @@ class Store extends EventEmitter {
     const active = b?.active != null ? (b.active ? 1 : 0) : (r.active ? 1 : 0);
     const dir = b?.direction != null ? String(b.direction) : r.direction;
     if (!['', 'right', 'left', 'straight'].includes(dir)) throw bad('Neplatný smer.');
+    const screen = b?.screen != null ? this.normScreen(b.screen) : r.screen;
     if (!active && this.listRooms({ activeOnly: true }).filter((x) => x.id !== r.id).length === 0) throw conflict('Musí zostať aspoň jedna aktívna ambulancia.');
-    this.db.prepare('UPDATE rooms SET name = ?, sort_order = ?, active = ?, direction = ? WHERE id = ?').run(name, sort, active, dir, r.id);
+    this.db.prepare('UPDATE rooms SET name = ?, sort_order = ?, active = ?, direction = ?, screen = ? WHERE id = ?').run(name, sort, active, dir, screen, r.id);
     this.changed('rooms');
     return this.getRoom(r.id);
+  }
+  /**
+   * 2026-12-02 (Pali): „Zapnúť druhú čakáreň“ – Ambulancia č. 3 a Ambulancia č. 4 (USG) na druhej obrazovke (TV 2).
+   * Ambulancia č. 3 sa založí (alebo zapne), z existujúceho „USG pracovisko“ sa stane „Ambulancia č. 4 (USG)“.
+   * Opakované spustenie nič nepokazí. História ostáva (mení sa len názov, obrazovka a príznak aktívna).
+   */
+  enableSecondScreen() {
+    const out = tx(this.db, () => {
+      const all = this.db.prepare('SELECT * FROM rooms ORDER BY sort_order, id').all();
+      const max = all.reduce((m, r) => Math.max(m, r.sort_order), 0);
+      const find = (re) => all.find((r) => re.test(r.name));
+      const a3 = find(/ambulancia\s*č?\.?\s*3\b/i);
+      const usg = find(/ambulancia\s*č?\.?\s*4\b/i) || find(/USG/i);
+      // poradie na TV 2: najprv Ambulancia č. 3, potom USG
+      const s3 = a3 ? a3.sort_order : max + 1;
+      if (a3) this.db.prepare('UPDATE rooms SET active = 1, screen = 2 WHERE id = ?').run(a3.id);
+      else this.db.prepare("INSERT INTO rooms (name, sort_order, active, screen, direction) VALUES ('Ambulancia č. 3', ?, 1, 2, '')").run(s3);
+      if (usg) this.db.prepare(`UPDATE rooms SET name = CASE WHEN name LIKE '%Ambulancia%4%' THEN name ELSE 'Ambulancia č. 4 (USG)' END, active = 1, screen = 2,
+        sort_order = MAX(sort_order, ?) WHERE id = ?`).run(s3 + 1, usg.id);
+      else this.db.prepare("INSERT INTO rooms (name, sort_order, active, screen, direction) VALUES ('Ambulancia č. 4 (USG)', ?, 1, 2, '')").run(s3 + 1);
+      return this.listRooms({ activeOnly: true, screen: 2 });
+    });
+    log.info('Druhá čakáreň zapnutá', { rooms: out.map((r) => r.name).join(', ') });
+    this.changed('rooms');
+    return { rooms: out };
   }
   deleteRoom(id) {
     const r = this.getRoom(id);
@@ -629,6 +730,7 @@ class Store extends EventEmitter {
       roomId: t.room_id, roomName: t.room_name ?? null, version: t.version,
       plannedAt: t.planned_at ?? null, source: t.source || 'kiosk',
       homeRoomId: t.home_room_id ?? null, homeRoomName: t.home_room_name ?? null,
+      screen: t.screen || 1, visitReason: t.visit_reason ?? null,   // 2026-12-02: obrazovka spoločného pacienta a výber v kiosku
       stage: t.stage || 'nurse', toDoctorAt: t.to_doctor_at ?? null, finalAt: t.final_at ?? null,
       statsOff: t.stats_off ?? null, statsOffLabel: statsOffLabel(t.stats_off), // 2026-11-30: mimo časových štatistík (odložený pacient)
       nurseCalledAt: t.nurse_called_at ?? null, // 2026-11-18: kedy pacienta (prvýkrát) vyvolala sestra – zobrazuje sa v rade k lekárovi
@@ -680,7 +782,7 @@ class Store extends EventEmitter {
   formatCode(prefix, seq) { return prefix + String(seq).padStart(3, '0'); }
 
   /** Registrácia pacienta – idempotentná podľa requestId. */
-  async register(requestId, deviceId) {
+  async register(requestId, deviceId, reasonId) {
     if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{8,100}$/.test(requestId)) throw bad('Chýba alebo je neplatný identifikátor požiadavky.');
     const dev = typeof deviceId === 'string' ? deviceId.slice(0, 60) : null;
     const settings = this.getSettings();
@@ -689,13 +791,17 @@ class Store extends EventEmitter {
       const ex = this.db.prepare('SELECT id FROM tickets WHERE request_id = ?').get(requestId);
       if (ex) return { id: ex.id, duplicate: true };
       if (ended) throw new AppError(409, 'DAY_ENDED', 'Príjem pacientov je na dnes ukončený. Obráťte sa, prosím, na sestru.');
-      this.requireDoctor(null, { kiosk: true });
+      // 2026-12-02: výber v kiosku (ak je zapnutý) určí ambulanciu alebo obrazovku; bez výberu ako doteraz (spoločný, obrazovka 1)
+      const target = this.kioskTarget(reasonId);
+      if (target.homeRoomId != null) this.requireDoctor(target.homeRoomId, { kiosk: true });
+      else this.requireDoctor(null, { kiosk: true, screen: target.label ? target.screen : null });
       const day = clock.today();
       const { last_seq: seq } = this.db.prepare(`INSERT INTO day_counters (day, last_seq) VALUES (?, 1)
         ON CONFLICT(day) DO UPDATE SET last_seq = last_seq + 1 RETURNING last_seq`).get(day);
       const now = clock.nowIso();
-      const id = Number(this.db.prepare(`INSERT INTO tickets (day, seq, code, status, created_at, request_id, device_id, print_status)
-        VALUES (?, ?, ?, 'waiting', ?, ?, ?, 'pending')`).run(day, seq, this.formatCode(settings.ticketPrefix, seq), now, requestId, dev).lastInsertRowid);
+      const id = Number(this.db.prepare(`INSERT INTO tickets (day, seq, code, status, created_at, request_id, device_id, print_status, home_room_id, screen, visit_reason)
+        VALUES (?, ?, ?, 'waiting', ?, ?, ?, 'pending', ?, ?, ?)`).run(day, seq, this.formatCode(settings.ticketPrefix, seq), now, requestId, dev,
+        target.homeRoomId, target.screen === 2 ? 2 : null, target.label).lastInsertRowid);
       this.db.prepare("INSERT INTO ticket_events (ticket_id, type, at) VALUES (?, 'created', ?)").run(id, now);
       return { id, duplicate: false };
     });
@@ -739,7 +845,7 @@ class Store extends EventEmitter {
     return v;
   }
 
-  registerCard(cardNo, plannedTime, userId, roomId, staffNote, patientType, stage) {
+  registerCard(cardNo, plannedTime, userId, roomId, staffNote, patientType, stage, screen) {
     const code = this.normCard(cardNo);
     const stg = this.normStage(stage);
     const note = this.normStaffNote(staffNote);
@@ -747,17 +853,19 @@ class Store extends EventEmitter {
     const day = clock.today();
     const planned = this.parsePlanned(plannedTime, day);
     const home = roomId != null && roomId !== '' ? this.requireRoom(roomId).id : null;
+    // 2026-12-02: spoločný pacient („Ktorákoľvek“) patrí k obrazovke ambulancie, z ktorej ho sestra pridala (1 = Amb. 1, 2)
+    const scr = home == null ? this.normScreen(screen) : null;
     const id = tx(this.db, () => {
       // označenie musí byť jedinečné naprieč pracoviskami – TV je spoločná
       const dup = this.db.prepare(`SELECT t.code, t.status, h.name AS home FROM tickets t LEFT JOIN rooms h ON h.id = t.home_room_id
         WHERE t.day = ? AND t.code = ? AND t.status IN ('waiting','called')`).get(day, code);
       if (dup) throw conflict(`Označenie ${code} je už v zozname${dup.home ? ` (${dup.home})` : ''} – ${STATUS_TEXT[dup.status]}. Zvoľte iné, alebo najprv pacienta označte ako ukončeného.`);
-      this.requireDoctor(home);
+      this.requireDoctor(home, { screen: home == null && scr === 2 ? 2 : null });
       const { last_seq: seq } = this.db.prepare(`INSERT INTO day_counters (day, last_seq) VALUES (?, 1)
         ON CONFLICT(day) DO UPDATE SET last_seq = last_seq + 1 RETURNING last_seq`).get(day);
       const now = clock.nowIso();
-      const newId = Number(this.db.prepare(`INSERT INTO tickets (day, seq, code, status, created_at, print_status, print_message, planned_at, source, home_room_id, staff_note, patient_type, stage, to_doctor_at)
-        VALUES (?, ?, ?, 'waiting', ?, 'disabled', 'Pridelila sestra – bez tlače', ?, 'card', ?, ?, ?, ?, ?)`).run(day, seq, code, now, planned, home, note, type, stg, stg === 'doctor' ? now : null).lastInsertRowid);
+      const newId = Number(this.db.prepare(`INSERT INTO tickets (day, seq, code, status, created_at, print_status, print_message, planned_at, source, home_room_id, staff_note, patient_type, stage, to_doctor_at, screen)
+        VALUES (?, ?, ?, 'waiting', ?, 'disabled', 'Pridelila sestra – bez tlače', ?, 'card', ?, ?, ?, ?, ?, ?)`).run(day, seq, code, now, planned, home, note, type, stg, stg === 'doctor' ? now : null, scr === 2 ? 2 : null).lastInsertRowid);
       this.db.prepare("INSERT INTO ticket_events (ticket_id, type, at, user_id, note) VALUES (?, 'created', ?, ?, 'sestra')").run(newId, now, userId ?? null);
       if (stg === 'doctor') this.db.prepare("INSERT INTO ticket_events (ticket_id, type, at, room_id, user_id, note) VALUES (?, 'to_doctor', ?, ?, ?, 'bez sestry')").run(newId, now, home, userId ?? null);
       return newId;
@@ -779,7 +887,7 @@ class Store extends EventEmitter {
       this.requireToday(row);
       if (!['waiting', 'called', 'absent'].includes(row.status)) throw conflict(`Číslo ${row.code} je už ukončené – ambulanciu nemožno zmeniť.`);
       const now = clock.nowIso();
-      this.db.prepare('UPDATE tickets SET home_room_id = ?, version = version + 1 WHERE id = ?').run(home ? home.id : null, row.id);
+      this.db.prepare('UPDATE tickets SET home_room_id = ?, screen = ?, version = version + 1 WHERE id = ?').run(home ? home.id : null, this.commonScreen(home, row), row.id);
       this.db.prepare("INSERT INTO ticket_events (ticket_id, type, at, room_id, user_id, note) VALUES (?, 'moved', ?, ?, ?, ?)")
         .run(row.id, now, home ? home.id : null, userId ?? null, home ? home.name : 'všetky ambulancie');
       // 2026-11-23 (Pali): zmena ambulancie aj pri vyvolanom pacientovi (u sestry, u lekára, na ukončení) –
@@ -797,6 +905,15 @@ class Store extends EventEmitter {
     });
     this.changed('tickets');
     return { ticket: this.getTicket(Number(ticketId)) };
+  }
+
+  /**
+   * 2026-12-02: hodnota tickets.screen pri zmene ambulancie. Pri konkrétnej ambulancii sa obrazovka berie z nej (stĺpec sa vynuluje
+   * alebo nastaví na 2); keď sa pacient uvoľní na „Ktorákoľvek“, ostáva pri obrazovke svojej doterajšej ambulancie.
+   */
+  commonScreen(home, row) {
+    const n = home ? home.screen : row.home_room_id != null ? this.screenOfRoom(row.home_room_id) : (row.screen || 1);
+    return n === 2 ? 2 : null;
   }
 
   /**
@@ -853,7 +970,8 @@ class Store extends EventEmitter {
           WHERE t.day = ? AND t.code = ? AND t.id <> ? AND t.status IN ('waiting','called')`).get(row.day, code, row.id);
         if (dup) throw conflict(`Označenie ${code} je už v zozname${dup.home ? ` (${dup.home})` : ''} – ${STATUS_TEXT[dup.status]}. Zvoľte iné.`);
       }
-      this.db.prepare('UPDATE tickets SET code = ?, planned_at = ?, home_room_id = ?, staff_note = ?, patient_type = ?, version = version + 1 WHERE id = ?').run(code, planned, home, note, type, row.id);
+      this.db.prepare('UPDATE tickets SET code = ?, planned_at = ?, home_room_id = ?, staff_note = ?, patient_type = ?, screen = ?, version = version + 1 WHERE id = ?')
+        .run(code, planned, home, note, type, home === row.home_room_id ? row.screen : this.commonScreen(home != null ? this.getRoom(home) : null, row), row.id);
       const now = clock.nowIso();
       const ev = this.db.prepare('INSERT INTO ticket_events (ticket_id, type, at, room_id, user_id, note) VALUES (?, ?, ?, ?, ?, ?)');
       if (code !== row.code) ev.run(row.id, 'edited', now, null, userId ?? null, `${row.code} → ${code}`);
@@ -1028,10 +1146,10 @@ class Store extends EventEmitter {
     this.requireDoctor(room.id, { action: 'call' });
     const r = tx(this.db, () => {
       const row = stage === 'doctor'
-        ? this.db.prepare(`SELECT id FROM tickets WHERE day = ? AND status = 'waiting' AND stage = 'doctor' AND (home_room_id = ? OR home_room_id IS NULL)
-            ORDER BY stats_off IS NOT NULL, COALESCE(to_doctor_at, created_at), seq LIMIT 1`).get(clock.today(), room.id)
-        : this.db.prepare(`SELECT id FROM tickets WHERE day = ? AND status = 'waiting' AND stage = 'nurse' AND (home_room_id = ? OR home_room_id IS NULL)
-            ORDER BY stats_off IS NOT NULL, COALESCE(planned_at, created_at), seq LIMIT 1`).get(clock.today(), room.id);
+        ? this.db.prepare(`SELECT id FROM tickets WHERE day = ? AND status = 'waiting' AND stage = 'doctor' AND (home_room_id = ? OR (home_room_id IS NULL AND COALESCE(screen, 1) = ?))
+            ORDER BY stats_off IS NOT NULL, COALESCE(to_doctor_at, created_at), seq LIMIT 1`).get(clock.today(), room.id, room.screen)
+        : this.db.prepare(`SELECT id FROM tickets WHERE day = ? AND status = 'waiting' AND stage = 'nurse' AND (home_room_id = ? OR (home_room_id IS NULL AND COALESCE(screen, 1) = ?))
+            ORDER BY stats_off IS NOT NULL, COALESCE(planned_at, created_at), seq LIMIT 1`).get(clock.today(), room.id, room.screen);
       if (!row) throw conflict(stage === 'doctor' ? 'Na lekára nikto nečaká.' : 'Nikto nečaká.');
       const now = clock.nowIso();
       this.db.prepare(`UPDATE tickets SET status = 'called', called_at = ?, call_count = call_count + 1, room_id = ?, version = version + 1
@@ -1294,7 +1412,15 @@ class Store extends EventEmitter {
       .all(day).map((t) => this.rowToTicket(t, withNote));
   }
 
-  displayState() {
+  /**
+   * Stav pre obrazovku v čakárni. 2026-12-02 (Pali): screen 1 = doterajšia TV (Amb. 1, 2), screen 2 = druhá TV (Amb. 3, USG).
+   * Každá obrazovka vidí len svoje ambulancie, ich vyvolania a svoj rad (spoločný pacient podľa tickets.screen).
+   */
+  displayState(screen = 1) {
+    const scr = screen === 2 ? 2 : 1;
+    const roomScreen = new Map(this.listRooms().map((r) => [r.id, r.screen]));
+    const onScreen = (roomId) => (roomScreen.get(roomId) || 1) === scr;
+    const ticketOnScreen = (t) => (t.home_room_id != null ? onScreen(t.home_room_id) : (t.screen || 1) === scr);
     // Sklz ambulancie pri vyvolaní: od termínu, ale pacient, ktorý prišiel neskoro, sa počíta až od príchodu –
     // jeho meškanie nie je meškanie ambulancie a nesmie sa pripísať ostatným čakajúcim.
     const callDelay = (r) => Math.round((Date.parse(r.at) - Math.max(Date.parse(r.planned_at), Date.parse(r.created_at) || 0)) / 60000);
@@ -1302,7 +1428,8 @@ class Store extends EventEmitter {
     const day = clock.today();
     const evs = this.db.prepare(`SELECT e.id, e.type, e.at, e.ticket_id, e.room_id, e.stage, e.nurse, e.doctor, t.code, t.status, t.stage AS cur_stage, t.room_id AS cur_room, r.name AS room_name FROM ticket_events e
       JOIN tickets t ON t.id = e.ticket_id LEFT JOIN rooms r ON r.id = e.room_id
-      WHERE t.day = ? AND e.type IN ('call','recall','requeue','display_cleared') ORDER BY e.id DESC LIMIT 300`).all(day);
+      WHERE t.day = ? AND e.type IN ('call','recall','requeue','display_cleared') ORDER BY e.id DESC LIMIT 300`).all(day)
+      .filter((e) => e.type === 'display_cleared' || e.type === 'requeue' || onScreen(e.room_id));
     const cancelled = new Set();
     const seen = new Set();
     const list = [];
@@ -1323,18 +1450,19 @@ class Store extends EventEmitter {
       if (list.length <= s.recentCount) list.push({ callId: e.id, code: e.code, roomId: e.room_id, roomName: e.room_name, ...this.callPerson(e.room_id, e), at: e.at, repeat: e.type === 'recall' });
     }
     // v2: čísla na rade (len číslo a plánovaný čas – žiadne osobné údaje) a aktuálny sklz ambulancie
-    const waiting = this.db.prepare(`SELECT t.code, t.planned_at, t.created_at, t.home_room_id, h.name AS home FROM tickets t LEFT JOIN rooms h ON h.id = t.home_room_id
-      WHERE t.day = ? AND t.status = 'waiting' AND t.stage = 'nurse' ORDER BY t.stats_off IS NOT NULL, COALESCE(t.planned_at, t.created_at), t.seq`).all(day);
+    const waiting = this.db.prepare(`SELECT t.code, t.planned_at, t.created_at, t.home_room_id, t.screen, h.name AS home FROM tickets t LEFT JOIN rooms h ON h.id = t.home_room_id
+      WHERE t.day = ? AND t.status = 'waiting' AND t.stage = 'nurse' ORDER BY t.stats_off IS NOT NULL, COALESCE(t.planned_at, t.created_at), t.seq`).all(day).filter(ticketOnScreen);
     // 2026-11-17: pacienti, ktorých sestra poslala von a čakajú na lekára (na TV bez času – termín platí pre sestru)
-    const forDoctor = this.db.prepare(`SELECT t.code, t.home_room_id FROM tickets t WHERE t.day = ? AND t.status = 'waiting' AND t.stage = 'doctor'
-      ORDER BY t.stats_off IS NOT NULL, COALESCE(t.to_doctor_at, t.created_at), t.seq`).all(day);
-    const last = this.db.prepare(`SELECT e.at, t.planned_at, t.created_at FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
-      WHERE t.day = ? AND e.type = 'call' AND COALESCE(e.stage, 'nurse') = 'nurse' AND t.planned_at IS NOT NULL AND t.stats_off IS NULL ORDER BY e.id DESC LIMIT 1`).get(day);
+    const forDoctor = this.db.prepare(`SELECT t.code, t.home_room_id, t.screen FROM tickets t WHERE t.day = ? AND t.status = 'waiting' AND t.stage = 'doctor'
+      ORDER BY t.stats_off IS NOT NULL, COALESCE(t.to_doctor_at, t.created_at), t.seq`).all(day).filter(ticketOnScreen);
+    const last = this.db.prepare(`SELECT e.at, e.room_id, t.planned_at, t.created_at FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
+      WHERE t.day = ? AND e.type = 'call' AND COALESCE(e.stage, 'nurse') = 'nurse' AND t.planned_at IS NOT NULL AND t.stats_off IS NULL ORDER BY e.id DESC LIMIT 50`).all(day)
+      .find((e) => onScreen(e.room_id));
     const clinicDelayMinutes = last ? callDelay(last) : 0;
     // v2.1: sklz každého pracoviska zvlášť – podľa jeho posledného vyvolania a hlásenia sestry
     const closed = this.roomsClosedToday();
     const stageOf = (id) => { const st = (this.db.prepare('SELECT stage FROM tickets WHERE id = ?').get(id) || {}).stage || 'nurse'; return st === 'final' ? 'doctor' : st; };   // 2026-11-18 (Pali): ukončenie u sestry je interný pohyb – na TV ostáva lekár
-    const rooms = this.listRooms({ activeOnly: true }).map((r) => {
+    const rooms = this.listRooms({ activeOnly: true, screen: scr }).map((r) => {
       const lr = this.db.prepare(`SELECT e.at, t.planned_at, t.created_at FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
         WHERE t.day = ? AND e.type = 'call' AND COALESCE(e.stage, 'nurse') = 'nurse' AND e.room_id = ? AND t.planned_at IS NOT NULL AND t.stats_off IS NULL ORDER BY e.id DESC LIMIT 1`).get(day, r.id);
       const rd = (s.roomDelays || {})[r.id];
@@ -1349,7 +1477,7 @@ class Store extends EventEmitter {
         currentStage: cur ? stageOf(cur.ticketId) : null };
     });
     return {
-      clinicName: s.clinicName, soundEnabled: s.soundEnabled, recentCount: s.recentCount, day,
+      clinicName: s.clinicName, soundEnabled: s.soundEnabled, recentCount: s.recentCount, day, screenNo: scr,
       current: list[0] || null, recent: list.slice(1, 1 + s.recentCount),
       serverTime: clock.nowIso(),
       queue: waiting.slice(0, s.queueCount).map((t) => ({ code: t.code, plannedAt: t.planned_at, arrivedAt: t.created_at, roomId: t.home_room_id ?? null, roomName: t.home ?? null,
@@ -1400,6 +1528,8 @@ class Store extends EventEmitter {
     const s = this.getSettings();
     return { clinicName: s.clinicName, ticketDisplaySeconds: s.ticketDisplaySeconds, soundEnabled: s.soundEnabled,
       recentCount: s.recentCount, printEnabled: s.printer.enabled, ticketInstruction: s.ticketInstruction, dayEnded: !!this.dayEnd(),
+      // 2026-12-02: výber „s čím prichádzate“ v kiosku – null = vypnutý (kiosk má jedno tlačidlo ako doteraz)
+      kioskReasons: s.kiosk && s.kiosk.reasonsEnabled ? s.kiosk.reasons.map((r) => ({ id: r.id, label: r.label })) : null,
       day: clock.today(), serverTime: clock.nowIso() };
   }
 
@@ -1622,10 +1752,12 @@ class Store extends EventEmitter {
       }
       const oldest = this.db.prepare("SELECT MIN(created_at) AS at FROM tickets WHERE day = ? AND status = 'waiting'").get(day).at;
       const ds = this.displayState();
+      // 2026-12-02: ambulancie druhej obrazovky (Amb. 3, USG) patria do prehľadu tiež
+      const rooms2 = this.listRooms({ activeOnly: true, screen: 2 }).length ? this.displayState(2).rooms : [];
       live = { serverTime: clock.nowIso(), counts: this.counts(day), ...st,
         longestWaitMin: oldest ? Math.max(0, Math.round((Date.now() - Date.parse(oldest)) / 60000)) : null,
         clinicDelayMinutes: ds.clinicDelayMinutes, dayEnded: !!ds.dayEnd,
-        rooms: ds.rooms.map((r) => ({ name: r.name, doctor: r.doctorName, nurse: r.nurseName, closed: r.closedToday, busy: !!r.current,
+        rooms: ds.rooms.concat(rooms2).map((r) => ({ name: r.name, doctor: r.doctorName, nurse: r.nurseName, closed: r.closedToday, busy: !!r.current,
           stage: r.currentStage, delayMinutes: r.reported ? r.reported.minutes : r.lastCallDelayMinutes, doctorQueue: r.doctorQueue.length })) };
     }
     const trendDays = [];

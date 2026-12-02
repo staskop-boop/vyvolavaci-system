@@ -58,3 +58,15 @@ body {
   background: var(--adna-warn-bg); border-radius: 10px; padding: 6px 12px;
 }
 .offline[hidden] { display: none; }
+/* 2026-12-02: výber „s čím prichádzate“ (kiosk) – veľké tlačidlá v dvoch stĺpcoch */
+.reasons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2vh 2vw; width: min(92vw, 1100px); }
+.reasons[hidden] { display: none; }
+.reasons-q { grid-column: 1 / -1; margin: 0; font-size: clamp(22px, 3vw, 36px); font-weight: 700; color: var(--adna-text); }
+.reason-btn {
+  font: inherit; font-weight: 700; font-size: clamp(22px, 3vw, 38px); color: #fff; line-height: 1.2;
+  background: linear-gradient(135deg, var(--adna-primary), var(--adna-accent));
+  border: 0; border-radius: 22px; padding: 0.8em 0.6em; min-height: 12vh; cursor: pointer;
+  box-shadow: 0 8px 22px rgba(200, 16, 46, 0.22); transition: transform .08s ease, filter .15s;
+}
+.reason-btn:active { transform: scale(0.97); filter: brightness(0.95); }
+@media (max-width: 640px) { .reasons { grid-template-columns: 1fr; } }

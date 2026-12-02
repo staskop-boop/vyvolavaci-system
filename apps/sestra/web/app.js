@@ -111,6 +111,8 @@
   const isClosed = (id) => !!(S.staff && (S.staff.roomsClosed || []).includes(id));
   const roomsOpen = (keepId) => roomsActive().filter((r) => !isClosed(r.id) || r.id === keepId);
   const roomName = (id) => { const r = S.staff && S.staff.rooms.find((x) => x.id === id); return r ? r.name : ''; };
+  // 2026-12-02 (Pali): obrazovka (TV) ambulancie – 1 = čakáreň Amb. 1 a 2, 2 = Amb. 3 a USG
+  const roomScreen = (id) => { const r = S.staff && S.staff.rooms.find((x) => x.id === id); return (r && r.screen) || 1; };
   // 2026-11-24 (Pali): každá ambulancia má vlastnú stálu farbu – podľa čísla v názve (Ambulancia č. 2 → 2), inak podľa poradia
   const roomColor = (id) => {
     if (id == null || !S.staff) return 'any';
@@ -407,7 +409,8 @@
   // ---------- zoznam ----------
   // v2.1: každá ambulancia vidí predvolene svojich pacientov (+ spoločných, napr. z tabletu)
   const showAll = () => lsGet(LS_ALL) === '1';
-  const mineFilter = (t) => t.homeRoomId == null || t.homeRoomId === S.roomId;
+  // 2026-12-02: spoločný pacient patrí k jednej obrazovke – Amb. 1 a 2 nevidia spoločných pacientov druhej čakárne (Amb. 3, USG) a naopak
+  const mineFilter = (t) => t.homeRoomId === S.roomId || (t.homeRoomId == null && (S.roomId == null || (t.screen || 1) === roomScreen(S.roomId)));
   const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}` : `${m} min`);
   // v2: poradie = plánovaný čas (ak je zadaný), inak čas príchodu – rovnako ako na serveri
   const orderKey = (t) => t.plannedAt || t.createdAt;
@@ -448,6 +451,8 @@
   const typeClass = (x) => (BLUE_TYPES.includes(x) ? ' blue' : /^Vstupn/.test(x) ? ' entry' : '');
   /** 2026-11-30 (Pali): odložený pacient – mimo časových štatistík (čakanie, meškanie, časy u sestry a lekára). */
   const OFF_SHORT = { zakrok: 'Odložený – zákrok', odlozeny: 'Odložený', omyl: 'Mimo štatistík – omyl', ine: 'Mimo štatistík' };
+  // 2026-12-02: s čím pacient prišiel (výber v kiosku) – len pre personál
+  const reasonPill = (t) => (t && t.visitReason ? ` <span class="reason-pill" title="Výber pacienta v kiosku">${esc(t.visitReason)}</span>` : '');
   const offPill = (t) => (t && t.statsOff ? ` <span class="off-pill" title="${esc(t.statsOffLabel || '')} – do časových štatistík sa nepočíta">${esc(OFF_SHORT[String(t.statsOff).split(':')[0]] || 'Mimo štatistík')}</span>` : '');
   const offBtn = (t, dis, label = 'Odložiť') => (t.statsOff
     ? `<button class="btn btn-sm btn-ghost needs-online" data-act="stats-on" data-id="${t.id}" ${dis} title="Pacient sa bude znova počítať do časových štatistík">▶ Do štatistík</button>`
@@ -541,7 +546,7 @@
     const roomQuick = (t, dis) => `<select class="room-sel amb-pill ${roomColor(t.homeRoomId)} needs-online" data-room-for="${t.id}" ${dis} aria-label="Ambulancia pacienta ${esc(t.code)}" title="Zmeniť ambulanciu">
       ${active.map((r) => `<option value="${r.id}" ${r.id === t.homeRoomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}<option value="" ${t.homeRoomId ? '' : 'selected'}>Ktorákoľvek</option></select>`;
     const waitRows = waitingNurse.map((t, i) => `<tr data-ticket="${t.id}">
-      <td class="code">${esc(t.code)}</td><td class="t-room">${nurse ? roomQuick(t, dis) : ambPill(t.homeRoomId, t.homeRoomName)}${t.source === 'card' ? '' : ' ' + printBadge(t.print)}${hasPriv(t) ? ' ' + identPill(t) : ''}${offPill(t)}</td>
+      <td class="code">${esc(t.code)}</td><td class="t-room">${nurse ? roomQuick(t, dis) : ambPill(t.homeRoomId, t.homeRoomName)}${t.source === 'card' ? '' : ' ' + printBadge(t.print)}${hasPriv(t) ? ' ' + identPill(t) : ''}${reasonPill(t)}${offPill(t)}</td>
       <td class="nw t-times"><span class="tl t-plan"><i>termín</i> ${plannedBadge(t, now)}</span><span class="tl t-arr"><i>príchod</i> <b>${esc(fmtTime(t.createdAt))}</b></span><span class="tl t-wait"><i>čaká</i> ${waitBadge(t, t.createdAt, now)}</span></td>
       <td class="actions"><div class="acts">
         <button class="btn btn-sm btn-primary needs-online" data-act="call" data-id="${t.id}" ${dis} title="${isDocAcc ? 'Pacienta si vezmete rovno k sebe (bez sestry)' : 'Vyvolať k sestre'}">${isDocAcc ? 'Vyvolať k sebe' : 'Vyvolať'}${i > 0 || isDocAcc ? '…' : ''}</button>
@@ -553,7 +558,7 @@
       </div></td></tr>`).join('');
 
     const docRows = waitingDoc.map((t, i) => `<tr data-ticket="${t.id}">
-      <td class="code">${esc(t.code)}</td><td class="t-room">${nurse ? roomQuick(t, dis) : ambPill(t.homeRoomId, t.homeRoomName)}${hasPriv(t) ? ' ' + identPill(t) : ''}${offPill(t)}</td>
+      <td class="code">${esc(t.code)}</td><td class="t-room">${nurse ? roomQuick(t, dis) : ambPill(t.homeRoomId, t.homeRoomName)}${hasPriv(t) ? ' ' + identPill(t) : ''}${reasonPill(t)}${offPill(t)}</td>
       <td class="nw t-times"><span class="tl t-plan"><i>termín</i> ${plannedBadge(t, now)}</span><span class="tl"><i>u sestry</i> ${t.nurseCalledAt ? `<b>${esc(fmtTime(t.nurseCalledAt))}</b>` : '<span class="hint" title="Pacient nebol u sestry">—</span>'}</span><span class="tl"><i>k lekárovi</i> <b>${esc(fmtTime(t.toDoctorAt))}</b></span><span class="tl t-wait"><i>čaká</i> ${waitBadge(t, t.toDoctorAt || t.createdAt, now)}</span></td>
       <td class="actions"><div class="acts">
         <button class="btn btn-sm btn-primary needs-online" data-act="call" data-id="${t.id}" ${dis} title="Vyvolať k lekárovi – na TV sa ukáže lekár">Vyvolať k lekárovi${i > 0 ? '…' : ''}</button>
@@ -578,7 +583,7 @@
         ${nurse ? `<button class="btn btn-sm needs-online" data-act="move-room" data-id="${t.id}" ${dis} title="Pacient musí ísť do inej ambulancie (napr. k inému lekárovi) – odíde do čakárne a zaradí sa do jej radu">⇄ Zmeniť ambulanciu</button>` : ''}
       </div></td></tr>`;
     const calledRow = (t) => (t.stage === 'final' ? finalRow(t) : `<tr data-ticket="${t.id}" class="${roomColor(t.roomId)}">
-      <td class="code">${esc(t.code)}</td><td class="c-room">${stagePill(t)} ${t.roomName ? ambPill(t.roomId, t.roomName) : ''}${hasPriv(t) ? ' ' + identPill(t) : ''}${offPill(t)}</td><td class="c-time">vyvolaný ${esc(fmtTime(t.calledAt))}</td>
+      <td class="code">${esc(t.code)}</td><td class="c-room">${stagePill(t)} ${t.roomName ? ambPill(t.roomId, t.roomName) : ''}${hasPriv(t) ? ' ' + identPill(t) : ''}${reasonPill(t)}${offPill(t)}</td><td class="c-time">vyvolaný ${esc(fmtTime(t.calledAt))}</td>
       <td class="c-count">${t.callCount}×</td>
       <td class="actions"><div class="acts">
         ${nurse && t.stage !== 'doctor' ? `<button class="btn btn-sm btn-primary needs-online" data-act="to-doctor" data-id="${t.id}" ${dis} title="Pacient ide von do čakárne a lekár si ho vyvolá – na TV sa ukáže lekár">→ K lekárovi</button>
@@ -1035,7 +1040,7 @@
         if (S.conn !== 'online') throw new Error('Nie je spojenie so serverom.');
         if (!root.querySelector('#m-card').value.trim()) throw new Error('Zadajte číslo alebo písmeno pacienta.');
         if (!root.querySelector('#m-time').value) throw new Error('Zadajte čas objednania z kalendára – podľa neho sa počíta časový sklz.');
-        return api('/api/staff/cards', { body: { cardNo: root.querySelector('#m-card').value, plannedTime: root.querySelector('#m-time').value || null, roomId: pickedRoom(root), stage: root.querySelector('#m-stage').value, ...identBody(root) } });
+        return api('/api/staff/cards', { body: { cardNo: root.querySelector('#m-card').value, plannedTime: root.querySelector('#m-time').value || null, roomId: pickedRoom(root), stage: root.querySelector('#m-stage').value, screen: roomScreen(S.roomId), ...identBody(root) } });
       },
     });
     if (res && res.ticket) toast(`Pacient ${res.ticket.code} zaradený${res.ticket.plannedAt ? ' na ' + fmtTime(res.ticket.plannedAt) : ''} – ${res.ticket.homeRoomName || 'všetky ambulancie'}`, 'ok');
@@ -1912,6 +1917,15 @@
     if (el && S.staff && S.staff.printer.lastStatus) el.textContent = `Posledný stav: ${PRINT_TEXT[S.staff.printer.lastStatus] || S.staff.printer.lastStatus} – ${S.staff.printer.lastMessage || ''}`;
   }
 
+  /** 2026-12-02: riadok výberu v kiosku (text + kam pacient pôjde). */
+  function kioskRow(k, rooms) {
+    const opts = [['tv:1', 'Spoločný rad Amb. 1 a 2 (TV 1)'], ['tv:2', 'Spoločný rad Amb. 3 a USG (TV 2)']]
+      .concat(rooms.map((r) => ['room:' + r.id, r.name + (r.active ? '' : ' (vypnutá)')]));
+    if (k.target && !opts.some(([v]) => v === k.target)) opts.push([k.target, k.target.startsWith('name:') ? `Ambulancia s názvom „${k.target.slice(5)}“` : k.target]);
+    return `<tr data-kid="${esc(k.id || '')}"><td><input type="text" class="k-label" value="${esc(k.label || '')}" maxlength="60" style="width:100%"></td>
+      <td><select class="k-target">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === (k.target || 'tv:1') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></td>
+      <td><button class="btn btn-sm btn-danger" type="button" data-k-del title="Odstrániť možnosť">✕</button></td></tr>`;
+  }
   async function renderAdmin() {
     if (S.user.role !== 'admin') { $view.innerHTML = '<div class="center-msg">Na nastavenia nemáte oprávnenie.</div>'; return; }
     $view.innerHTML = '<div class="center-msg">Načítavajú sa nastavenia…</div>';
@@ -1921,17 +1935,37 @@
     const p = s.printer;
     $view.innerHTML = `<div class="stack">
       <section class="card"><h2>Ambulancie a pracoviská</h2>
-        <table id="tbl-rooms"><thead><tr><th>Názov (zobrazí sa na obrazovke)</th><th style="width:110px">Poradie</th><th style="width:150px">Smer šípky na TV</th><th style="width:110px">Aktívna</th><th></th></tr></thead><tbody>
+        <table id="tbl-rooms"><thead><tr><th>Názov (zobrazí sa na obrazovke)</th><th style="width:110px">Poradie</th><th style="width:150px">Smer šípky na TV</th><th style="width:150px">Obrazovka (TV)</th><th style="width:110px">Aktívna</th><th></th></tr></thead><tbody>
         ${rooms.map((r) => `<tr data-room="${r.id}"><td><input type="text" class="r-name" value="${esc(r.name)}" maxlength="60" style="width:100%"></td>
           <td><input type="number" class="r-sort" value="${r.sortOrder}" min="0" max="999" style="width:90px"></td>
           <td><select class="r-dir">${[['', 'bez šípky'], ['right', '→ vpravo'], ['left', '← vľavo'], ['straight', '↑ rovno']].map(([v, l]) => `<option value="${v}" ${r.direction === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+          <td><select class="r-screen">${[[1, 'TV 1 (Amb. 1, 2)'], [2, 'TV 2 (Amb. 3, USG)']].map(([v, l]) => `<option value="${v}" ${(r.screen || 1) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
           <td><input type="checkbox" class="r-active" ${r.active ? 'checked' : ''} style="width:20px;height:20px"></td>
           <td class="actions"><button class="btn btn-sm btn-primary" data-room-save="${r.id}">Uložiť</button>
           <button class="btn btn-sm btn-danger" data-room-del="${r.id}">Odstrániť</button></td></tr>`).join('')}
         </tbody></table>
         <form class="row" id="f-room" style="margin-top:14px"><input type="text" id="new-room" placeholder="Nová ambulancia, napr. Ambulancia č. 3" maxlength="60" style="flex:1;min-width:240px">
           <button class="btn btn-primary" type="submit">Pridať</button></form>
+        <div class="stack" style="margin-top:14px">
+          <p class="hint"><b>Druhá čakáreň (TV 2):</b> Ambulancia č. 3 (cievna, prioritne hemoroidy) a Ambulancia č. 4 (USG) majú vlastnú obrazovku –
+            na mini PC pri druhej TV sa otvára adresa <b>/obrazovka/?tv=2</b>. Ambulancie s „TV 1“ sa ukazujú len na doterajšej TV, s „TV 2“ len na druhej.
+            Spoločný pacient (bez ambulancie) patrí k obrazovke ambulancie, z ktorej ho sestra pridala, alebo podľa výberu v kiosku.</p>
+          <div class="row"><button class="btn" type="button" id="btn-second-room">Zapnúť druhú čakáreň (Amb. 3 a USG)…</button>
+            <span class="hint">Založí (alebo zapne) Ambulanciu č. 3 a z „USG pracovisko“ urobí „Ambulancia č. 4 (USG)“ – obe na TV 2.</span></div>
+        </div>
       </section>
+
+      <form class="card stack" id="f-kiosk"><h2>Kiosk – s čím pacient prichádza</h2>
+        <p class="hint">Keď je výber zapnutý, pacient v kiosku (tablete) namiesto jedného tlačidla ťukne na to, s čím prichádza, a podľa toho ho systém zaradí:
+          do spoločného radu Amb. 1 a 2 (TV 1), na konkrétnu ambulanciu (napr. hemoroidy → Ambulancia č. 3, USG → Ambulancia č. 4) alebo do spoločného radu TV 2.
+          Ak cieľová ambulancia dnes neordinuje alebo v nej nie je zadaný lekár, pacient ide do spoločného radu Amb. 1 a 2. Výber vidí sestra pri čísle pacienta.</p>
+        <label class="check"><input type="checkbox" id="k-on" ${s.kiosk && s.kiosk.reasonsEnabled ? 'checked' : ''}> Zapnúť výber v kiosku</label>
+        <table id="tbl-kiosk"><thead><tr><th>Text na tlačidle</th><th style="width:300px">Kam pacient pôjde</th><th style="width:60px"></th></tr></thead><tbody>
+          ${((s.kiosk && s.kiosk.reasons) || []).map((k) => kioskRow(k, rooms)).join('')}
+        </tbody></table>
+        <div class="row"><button class="btn" type="button" id="k-add">+ Pridať možnosť</button>
+          <button class="btn btn-primary" type="submit">Uložiť kiosk</button></div>
+      </form>
 
       <section class="card stack" id="sec-users"><h2>Kontá personálu</h2>
         <p class="hint">Každá ambulancia má vlastné konto. Sestra po prihlásení vidí svojich pacientov a „Vyvolať ďalšieho“ volá len z nich.
@@ -2159,10 +2193,27 @@
       try {
         await api('/api/admin/rooms/' + b.dataset.roomSave, { method: 'PUT', body: {
           name: tr.querySelector('.r-name').value, sortOrder: Number(tr.querySelector('.r-sort').value), active: tr.querySelector('.r-active').checked,
-          direction: tr.querySelector('.r-dir').value } });
+          direction: tr.querySelector('.r-dir').value, screen: Number(tr.querySelector('.r-screen').value) } });
         toast('Ambulancia bola uložená.', 'ok');
       } catch (e) { handleError(e); }
     }; });
+    document.getElementById('btn-second-room').onclick = async () => {
+      const ok = await confirmDialog('Zapnúť druhú čakáreň?', 'Ambulancia č. 3 a Ambulancia č. 4 (USG) sa zapnú a budú sa zobrazovať na druhej TV (adresa /obrazovka/?tv=2). '
+        + 'Na doterajšej TV ostanú len Ambulancie č. 1 a 2. Dá sa to vrátiť v tabuľke vyššie (Obrazovka / Aktívna).', 'Zapnúť');
+      if (!ok) return;
+      try { const r = await api('/api/admin/rooms/second-screen', { body: {} }); toast(`Zapnuté: ${r.rooms.map((x) => x.name).join(', ')} – TV 2.`, 'ok'); renderAdmin(); } catch (e) { handleError(e); }
+    };
+    const kTbody = document.querySelector('#tbl-kiosk tbody');
+    const kBind = () => kTbody.querySelectorAll('[data-k-del]').forEach((b) => { b.onclick = () => b.closest('tr').remove(); });
+    kBind();
+    document.getElementById('k-add').onclick = () => { kTbody.insertAdjacentHTML('beforeend', kioskRow({ id: '', label: '', target: 'tv:1' }, rooms)); kBind(); };
+    document.getElementById('f-kiosk').onsubmit = async (e) => {
+      e.preventDefault();
+      const reasons = [...kTbody.querySelectorAll('tr')].map((tr) => ({ id: tr.dataset.kid || undefined, label: tr.querySelector('.k-label').value.trim(), target: tr.querySelector('.k-target').value }))
+        .filter((r) => r.label);
+      try { await api('/api/admin/settings', { method: 'PUT', body: { kiosk: { reasonsEnabled: document.getElementById('k-on').checked, reasons } } }); toast('Kiosk bol uložený.', 'ok'); renderAdmin(); }
+      catch (e2) { handleError(e2); }
+    };
     $view.querySelectorAll('[data-room-del]').forEach((b) => { b.onclick = async () => {
       const name = b.closest('tr').querySelector('.r-name').value;
       const ok = await confirmDialog('Odstrániť ambulanciu?', `Ambulancia „${name}“ sa odstráni. Ak je použitá v histórii, iba sa deaktivuje.`, 'Odstrániť', true);
