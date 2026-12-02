@@ -435,6 +435,23 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await A.click('.tab[data-view=queue]');
     await A.locator('#btn-day-end', { hasText: 'Ukončiť prijímanie' }).waitFor();
     assert.equal((await display()).dayEnd, null);
+    // 2026-12-02 (Pali): pokladňa bez vyvolávania (vypnutá ambulancia, napr. USG) – len zápis tržby
+    const offId = await A.evaluate(async () => {
+      const j = (m, u, b) => fetch(u, { method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json());
+      const r = await j('POST', '/api/admin/rooms', { name: 'Pokladňa USG test' });
+      await j('PUT', `/api/admin/rooms/${r.id}`, { name: r.name, sortOrder: 99, active: false });
+      return r.id;
+    });
+    await A.getByRole('button', { name: '💶 Tržba pokladne bez vyvolávania' }).click();
+    await A.locator('#m-title', { hasText: 'Pokladňa USG test' }).waitFor();
+    await A.fill('#rev-total', '300'); await A.fill('#rev-cash', '300');
+    if (await A.locator('#rev-who-no').count()) await A.click('#rev-who-no');
+    await A.fill('#rev-who', 'Sestra USG');
+    await A.click('#m-ok');
+    await A.locator('#fin').waitFor(); await A.click('#fin-close');
+    await toastWith(A, /Pokladňa USG test: deň je ukončený, tržba 300,00 € zapísaná/);
+    assert.equal((await display()).dayEnd, null, 'vypnutá pokladňa nezastaví príjem');
+    await A.evaluate(async (id) => { const d = (await (await fetch('/api/staff/state')).json()).day; await fetch(`/api/admin/revenues/${d}/${id}`, { method: 'DELETE' }); await fetch(`/api/admin/rooms/${id}`, { method: 'DELETE' }); }, offId);
     await A.selectOption('#room', { label: 'Ambulancia č. 2' });
     await A.click('#btn-doctor'); await A.locator('#m-closed').click();
     await toastWith(A, /dnes neordinuje nikto/);

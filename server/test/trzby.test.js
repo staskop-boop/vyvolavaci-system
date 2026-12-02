@@ -106,3 +106,26 @@ test('lekárske konto tržbu nezapisuje; manažér číta Financie len s kľúč
   assert.equal(f.data.total.total, 1300);
   assert.ok(Array.isArray(f.data.days) && Array.isArray(f.data.months));
 });
+
+test('pokladňa bez vyvolávania (vypnutá ambulancia, napr. USG): tržba sa zapíše, tablet a TV sa nemenia', async () => {
+  const st0 = (await admin.get('/api/staff/state')).data;
+  let usg = st0.rooms.find((r) => /USG/i.test(r.name));
+  if (!usg) usg = (await admin.post('/api/admin/rooms', { name: 'USG pracovisko' })).data;
+  const upd = await admin.put(`/api/admin/rooms/${usg.id}`, { name: usg.name, sortOrder: 9, active: false });
+  assert.equal(upd.status, 200, JSON.stringify(upd.data));
+  // konto môže patriť k vypnutej ambulancii (len zápis tržby)
+  const u = await admin.post('/api/admin/users', { username: 'usgtrzba', password: 'Usg-heslo-12345', role: 'staff', roomId: usg.id, nurseName: 'Sestra USG' });
+  assert.equal(u.status, 201, JSON.stringify(u.data));
+  const nurse = h.client(s.base);
+  assert.equal((await nurse.post('/api/auth/login', { username: 'usgtrzba', password: 'Usg-heslo-12345' })).status, 200);
+  const before = (await pub.get('/api/display/state')).data;
+  const r = await nurse.post(`/api/staff/rooms/${usg.id}/revenue`, { total: '300', card: '100', cash: '150', qr: '50', closedBy: 'Sestra USG' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const after = (await pub.get('/api/display/state')).data;
+  assert.equal(after.dayEnd === null, before.dayEnd === null, 'vypnutá ambulancia nemení stav príjmu');
+  assert.ok(!after.rooms.some((x) => x.id === usg.id), 'na TV sa neukáže');
+  const st = (await nurse.get('/api/staff/state')).data;
+  assert.ok(st.revenueDone[usg.id]);
+  const d = (await admin.get('/api/admin/revenues')).data;
+  assert.ok(d.rooms.some((x) => x.roomId === usg.id && x.total === 300));
+});
