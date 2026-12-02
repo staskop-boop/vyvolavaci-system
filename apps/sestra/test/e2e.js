@@ -452,6 +452,43 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await toastWith(A, /Pokladňa USG test: deň je ukončený, tržba 300,00 € zapísaná/);
     assert.equal((await display()).dayEnd, null, 'vypnutá pokladňa nezastaví príjem');
     await A.evaluate(async (id) => { const d = (await (await fetch('/api/staff/state')).json()).day; await fetch(`/api/admin/revenues/${d}/${id}`, { method: 'DELETE' }); await fetch(`/api/admin/rooms/${id}`, { method: 'DELETE' }); }, offId);
+    // 2026-12-02 (Pali): ranná smena uzavrie pokladňu, poobedná pokračuje – deň = súčet smien
+    await A.click('#btn-shift');
+    await A.locator('#m-title', { hasText: 'Ukončiť smenu' }).waitFor();
+    await A.fill('#rev-total', '300'); await A.fill('#rev-cash', '300');
+    if (await A.locator('#rev-who-no').count()) await A.click('#rev-who-no');
+    await A.fill('#rev-who', 'Ranná sestra');
+    await shot(A, '27b-ukoncit-smenu');
+    await A.click('#m-ok');
+    await A.locator('#m-title', { hasText: 'Mení sa personál?' }).waitFor();
+    await A.click('#m-cancel');
+    await toastWith(A, /1\. smena je uzavretá, tržba 300,00 € zapísaná\. Deň pokračuje/);
+    await A.locator('.alert.shift-done', { hasText: '1. smena je uzavretá' }).waitFor();
+    await A.locator('#btn-day-end', { hasText: 'Ukončiť prijímanie' }).waitFor();
+    assert.equal((await display()).dayEnd, null, 'smena nezastaví príjem');
+    await shot(A, '27c-smena-uzavreta');
+    await A.click('#btn-day-end'); await A.click('#m-ok');
+    await toastWith(A, /prijímanie pacientov je ukončené/);
+    await A.locator('#btn-day-end', { hasText: 'Ukončiť deň' }).click();
+    await A.locator('.rev-shifts', { hasText: '1. smena' }).waitFor();
+    await A.fill('#rev-total', '200'); await A.fill('#rev-card', '200');
+    if (await A.locator('#rev-who-no').count()) await A.click('#rev-who-no');
+    await A.fill('#rev-who', 'Poobedná sestra');
+    await shot(A, '27d-ukoncit-den-posledna-smena');
+    await A.click('#m-ok');
+    await A.locator('#fin').waitFor(); await A.click('#fin-close');
+    await toastWith(A, /tržba dňa \(súčet smien\) 500,00 € zapísaná/);
+    await A.click('.tab[data-view=revenue]');
+    await A.locator('#tbl-revenue .rv-shifts', { hasText: '2. smena' }).waitFor();
+    await shot(A, '28b-trzby-smeny');
+    await A.evaluate(async () => {
+      const st = await (await fetch('/api/staff/state')).json();
+      const rid = Object.keys(st.revenueDone)[0];
+      await fetch(`/api/admin/revenues/${st.day}/${rid}`, { method: 'DELETE' });
+      await fetch('/api/staff/day-end', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ended: false, roomId: Number(rid) }) });
+    });
+    await A.click('.tab[data-view=queue]');
+    await A.locator('#btn-day-end', { hasText: 'Ukončiť prijímanie' }).waitFor();
     await A.selectOption('#room', { label: 'Ambulancia č. 2' });
     await A.click('#btn-doctor'); await A.locator('#m-closed').click();
     await toastWith(A, /dnes neordinuje nikto/);
@@ -470,7 +507,7 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await toastWith(A, /Nastavenia boli uložené/);
     assert.equal((await display()).soundVolume, 170);
     await shot(A, '12-hlasitost');
-    ok('Ukončiť prijímanie a obnovenie, Ukončiť deň s povinnou tržbou a menom, karta Tržby; ambulancia „dnes neordinuje nikto“; posuvník hlasitosti');
+    ok('Ukončiť prijímanie a obnovenie, Ukončiť deň s povinnou tržbou a menom, Ukončiť smenu (deň = súčet smien), karta Tržby; ambulancia „dnes neordinuje nikto“; posuvník hlasitosti');
 
     // 11c. 2026-11-17: dva kroky – sestra, potom lekár (TV ukáže najprv sestru, potom lekára)
     await A.click('.tab[data-view=queue]');

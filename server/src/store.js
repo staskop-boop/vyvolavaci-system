@@ -667,7 +667,7 @@ class Store extends EventEmitter {
       if (ended) {
         if (!rooms[room.id]) rooms[room.id] = { at: clock.nowIso(), by: (user && user.username) || null };
       } else {
-        if (this.revenueRow(clock.today(), room.id)) throw conflict(`${room.name}: deň je už ukončený so zápisom tržby. Tržbu môžete opraviť, príjem sa už neobnovuje.`);
+        if (this.revenueDoneToday()[room.id]) throw conflict(`${room.name}: deň je už ukončený so zápisom tržby. Tržbu môžete opraviť, príjem sa už neobnovuje.`);
         delete rooms[room.id];
         // obnovenie v jednej ambulancii zruší aj starý spoločný prepínač, inak by tablet ostal zastavený
         this.db.prepare("INSERT INTO settings (key, value) VALUES ('dayEnd', 'null') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
@@ -692,24 +692,158 @@ class Store extends EventEmitter {
   revenueRow(day, roomId) {
     return this.db.prepare('SELECT * FROM revenues WHERE day = ? AND room_id = ?').get(day, roomId) || null;
   }
-  revenueOut(r) {
+  revenueOut(r, shifts = null) {
     const e = (c) => Math.round(c) / 100;
-    return { day: r.day, roomId: r.room_id, roomName: r.room_name, total: e(r.total), card: e(r.card), cash: e(r.cash), qr: e(r.qr),
+    const o = { day: r.day, roomId: r.room_id, roomName: r.room_name, total: e(r.total), card: e(r.card), cash: e(r.cash), qr: e(r.qr),
       note: r.note || '', nurse: r.nurse || null, doctor: r.doctor || null, closedBy: r.closed_by || null,
+      dayClosed: r.day_closed == null ? true : !!r.day_closed,
       createdAt: r.created_at, createdBy: r.created_by, updatedAt: r.updated_at, updatedBy: r.updated_by };
+    if (shifts) o.shifts = shifts.map((x) => this.shiftOut(x));
+    return o;
   }
   /** Dnešné ukončenia dňa (bez súm) – pre Sestru: ktoré ambulancie už deň ukončili. */
   revenueDoneToday() {
     const out = {};
-    for (const r of this.db.prepare('SELECT room_id, created_at, updated_at, created_by, closed_by FROM revenues WHERE day = ?').all(clock.today()))
+    for (const r of this.db.prepare('SELECT room_id, created_at, updated_at, created_by, closed_by FROM revenues WHERE day = ? AND day_closed = 1').all(clock.today()))
       out[r.room_id] = { at: r.created_at, updatedAt: r.updated_at, by: r.created_by, closedBy: r.closed_by || null };
     return out;
+  }
+
+  // ---------- 2026-12-02 (Pali): smeny – „ranná smena skončí, uzavrie pokladňu a poobedná pokračuje ďalej“ ----------
+  // Uzávierka smeny zapíše tržbu smeny (revenue_shifts) bez ukončenia dňa: rad pacientov, tablet ani TV sa nemenia.
+  // Tržba dňa (revenues) = súčet smien; „Ukončiť deň“ zapíše poslednú smenu a deň uzavrie.
+  revenueShifts(day, roomId) {
+    return this.db.prepare('SELECT * FROM revenue_shifts WHERE day = ? AND room_id = ? ORDER BY shift_no').all(String(day), Number(roomId));
+  }
+  shiftOut(x) {
+    const e = (c) => Math.round(c) / 100;
+    return { shiftNo: x.shift_no, total: e(x.total), card: e(x.card), cash: e(x.cash), qr: e(x.qr), note: x.note || '',
+      nurse: x.nurse || null, doctor: x.doctor || null, closedBy: x.closed_by || null,
+      createdAt: x.created_at, createdBy: x.created_by, updatedAt: x.updated_at, updatedBy: x.updated_by };
+  }
+  /** Dnešné uzavreté smeny (bez súm) – pre Sestru. */
+  shiftsToday() {
+    const out = {};
+    for (const x of this.db.prepare('SELECT room_id, shift_no, created_at, closed_by FROM revenue_shifts WHERE day = ? ORDER BY shift_no').all(clock.today()))
+      (out[x.room_id] = out[x.room_id] || []).push({ shiftNo: x.shift_no, at: x.created_at, closedBy: x.closed_by || null });
+    return out;
+  }
+  /** Spoločná kontrola súm z okna tržby (karta + hotovosť + QR = spolu, meno uzávierky). */
+  revenueInput(b, { needName = true } = {}) {
+    b = b || {};
+    const total = this.parseEuro(b.total, 'Celková tržba');
+    const card = this.parseEuro(b.card, 'Platobná karta');
+    const cash = this.parseEuro(b.cash, 'Hotovosť');
+    const qr = this.parseEuro(b.qr, 'QR kód');
+    if (b.total == null || b.total === '') throw bad('Zadajte celkovú tržbu (aj 0, keď sa nič neinkasovalo).');
+    if (card + cash + qr !== total) {
+      const f = (c) => (c / 100).toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      throw bad(`Rozdelenie nesedí: karta + hotovosť + QR = ${f(card + cash + qr)} €, celková tržba je ${f(total)} €.`);
+    }
+    const note = b.note == null ? '' : str(String(b.note), 300, 'Poznámka', { allowEmpty: true });
+    const closedBy = b.closedBy == null || String(b.closedBy).trim() === '' ? null : str(String(b.closedBy).trim(), 80, 'Meno');
+    if (needName && !closedBy) throw bad('Zadajte meno, kto robí uzávierku.');
+    return { total, card, cash, qr, note, closedBy };
+  }
+  /** Prepočíta tržbu dňa ako súčet smien (v transakcii volajúceho). */
+  syncDayFromShifts(day, room, { closeDay, now, who }) {
+    const shifts = this.revenueShifts(day, room.id);
+    const s = { total: 0, card: 0, cash: 0, qr: 0 };
+    for (const x of shifts) { s.total += x.total; s.card += x.card; s.cash += x.cash; s.qr += x.qr; }
+    const uniq = (k) => [...new Set(shifts.map((x) => x[k]).filter(Boolean))].join(', ') || null;
+    const note = shifts.filter((x) => x.note).map((x) => `${x.shift_no}. smena: ${x.note}`).join('; ');
+    const prev = this.revenueRow(day, room.id);
+    const closed = closeDay ? 1 : (prev ? prev.day_closed : 0);
+    if (prev) {
+      this.db.prepare(`UPDATE revenues SET total = ?, card = ?, cash = ?, qr = ?, note = ?, room_name = ?, nurse = ?, doctor = ?, closed_by = ?,
+        day_closed = ?, updated_at = ?, updated_by = ? WHERE day = ? AND room_id = ?`)
+        .run(s.total, s.card, s.cash, s.qr, note, room.name, uniq('nurse'), uniq('doctor'), uniq('closed_by'), closed, now, who, day, room.id);
+    } else {
+      this.db.prepare(`INSERT INTO revenues (day, room_id, room_name, total, card, cash, qr, note, nurse, doctor, closed_by, day_closed, created_at, created_by, updated_at, updated_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(day, room.id, room.name, s.total, s.card, s.cash, s.qr, note, uniq('nurse'), uniq('doctor'), uniq('closed_by'), closed, now, who, now, who);
+    }
+  }
+  /** Zapíše novú smenu (shiftNo = null) alebo opraví existujúcu. */
+  writeShift(day, room, v, { shiftNo = null, now, who, user = null }) {
+    const nurse = this.nursesToday()[room.id] || (user && user.nurseName) || null;
+    const doctor = this.doctorsToday()[room.id] || null;
+    if (shiftNo == null) {
+      const n = (this.db.prepare('SELECT MAX(shift_no) AS n FROM revenue_shifts WHERE day = ? AND room_id = ?').get(day, room.id).n || 0) + 1;
+      this.db.prepare(`INSERT INTO revenue_shifts (day, room_id, room_name, shift_no, total, card, cash, qr, note, nurse, doctor, closed_by, created_at, created_by, updated_at, updated_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(day, room.id, room.name, n, v.total, v.card, v.cash, v.qr, v.note, nurse, doctor, v.closedBy, now, who, now, who);
+      return n;
+    }
+    const r = this.db.prepare(`UPDATE revenue_shifts SET total = ?, card = ?, cash = ?, qr = ?, note = ?, closed_by = COALESCE(?, closed_by), updated_at = ?, updated_by = ?
+      WHERE day = ? AND room_id = ? AND shift_no = ?`).run(v.total, v.card, v.cash, v.qr, v.note, v.closedBy, now, who, day, room.id, Number(shiftNo));
+    if (!r.changes) throw notFound('Táto smena neexistuje.');
+    return Number(shiftNo);
+  }
+  /**
+   * „Ukončiť smenu“ – uzávierka pokladne pri striedaní smien (napr. ranná → poobedná). Deň pokračuje:
+   * pacienti v rade ostávajú, tablet vydáva čísla, TV sa nemení. Len dnes; po ukončení dňa už nie.
+   * S `shiftNo` opraví už uzavretú smenu.
+   */
+  closeShift(roomId, b, user) {
+    const day = clock.today();
+    const room = this.getRoom(roomId);   // aj pokladňa bez vyvolávania (vypnutá ambulancia, napr. USG)
+    if (!room) throw notFound('Ambulancia neexistuje.');
+    b = b || {};
+    const fix = b.shiftNo != null && b.shiftNo !== '';
+    if (!fix && this.revenueDoneToday()[room.id]) throw conflict(`${room.name}: deň je už ukončený. Tržbu môžete opraviť.`);
+    const v = this.revenueInput(b, { needName: !fix });
+    const now = clock.nowIso(), who = (user && user.username) || null;
+    let n;
+    tx(this.db, () => {
+      n = this.writeShift(day, room, v, { shiftNo: fix ? b.shiftNo : null, now, who, user });
+      this.syncDayFromShifts(day, room, { closeDay: false, now, who });
+      this.db.prepare('INSERT INTO revenue_log (day, room_id, at, who, action, data) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(day, room.id, now, who, fix ? `oprava ${n}. smeny` : `${n}. smena`, JSON.stringify({ total: v.total, card: v.card, cash: v.cash, qr: v.qr, note: v.note, closedBy: v.closedBy }));
+    });
+    log.info(fix ? 'Tržba smeny opravená' : 'Smena ukončená so zápisom tržby', { room: room.name, shift: n, user: who });
+    this.changed('revenue');
+    return { shiftNo: n, ...this.todayRevenue(room.id) };
   }
   /**
    * Zápis tržby ambulancie za deň. Sestra (today=true) len dnes; správca aj spätne.
    * Súčet karta + hotovosť + QR musí presne sedieť s celkovou tržbou.
    */
-  saveRevenue(roomId, b, user, { day = null } = {}) {
+  saveRevenue(roomId, b, user, { day = null, admin = false } = {}) {
+    // 2026-12-02 (Pali): keď sa dnes už uzavrela smena, „Ukončiť deň“ zapíše poslednú smenu a deň = súčet smien
+    if (!admin && (!day || day === clock.today())) {
+      const room = this.getRoom(roomId);
+      const today = clock.today();
+      if (room && this.revenueShifts(today, room.id).length) {
+        b = b || {};
+        const prevRow = this.revenueRow(today, room.id);
+        const dayClosed = !!(prevRow && prevRow.day_closed);
+        if (dayClosed) {
+          // oprava po ukončení dňa: opraví sa zvolená smena (predvolene posledná)
+          const last = this.revenueShifts(today, room.id).pop().shift_no;
+          const r = this.closeShift(room.id, { ...b, shiftNo: b.shiftNo != null && b.shiftNo !== '' ? b.shiftNo : last }, user);
+          return { revenue: r.revenue, shifts: r.shifts, shiftNo: r.shiftNo };
+        }
+        const v = this.revenueInput(b);
+        const now = clock.nowIso(), who = (user && user.username) || null;
+        let n;
+        tx(this.db, () => {
+          n = this.writeShift(today, room, v, { now, who, user });
+          this.syncDayFromShifts(today, room, { closeDay: true, now, who });
+          this.db.prepare('INSERT INTO revenue_log (day, room_id, at, who, action, data) VALUES (?, ?, ?, ?, ?, ?)')
+            .run(today, room.id, now, who, `${n}. smena – ukončenie dňa`, JSON.stringify({ total: v.total, card: v.card, cash: v.cash, qr: v.qr, note: v.note, closedBy: v.closedBy }));
+        });
+        log.info('Deň ukončený so zápisom tržby poslednej smeny', { room: room.name, shift: n, user: who });
+        const rooms = { ...this.intakeEnded() };
+        if (!rooms[room.id]) { rooms[room.id] = { at: now, by: who }; this.saveIntakeEnded(rooms); }
+        this.changed('dayEnd');
+        this.changed('revenue');
+        return { shiftNo: n, ...this.todayRevenue(room.id) };
+      }
+    }
+    return this.saveDayRevenue(roomId, b, user, { day });
+  }
+  saveDayRevenue(roomId, b, user, { day = null } = {}) {
     const today = clock.today();
     day = day || today;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day)) || day > today) throw bad('Neplatný deň.');
@@ -758,13 +892,15 @@ class Store extends EventEmitter {
   }
   todayRevenue(roomId) {
     const r = this.revenueRow(clock.today(), Number(roomId));
-    return { revenue: r ? this.revenueOut(r) : null };
+    const shifts = this.revenueShifts(clock.today(), roomId);
+    return { revenue: r ? this.revenueOut(r, shifts) : null, shifts: shifts.map((x) => this.shiftOut(x)) };
   }
   deleteRevenue(day, roomId, user) {
     const r = this.revenueRow(String(day), Number(roomId));
     if (!r) throw notFound('Záznam tržby neexistuje.');
     tx(this.db, () => {
       this.db.prepare('DELETE FROM revenues WHERE day = ? AND room_id = ?').run(r.day, r.room_id);
+      this.db.prepare('DELETE FROM revenue_shifts WHERE day = ? AND room_id = ?').run(r.day, r.room_id);
       this.db.prepare('INSERT INTO revenue_log (day, room_id, at, who, action, data) VALUES (?, ?, ?, ?, ?, ?)')
         .run(r.day, r.room_id, clock.nowIso(), (user && user.username) || null, 'zmazanie', JSON.stringify({ total: r.total, card: r.card, cash: r.cash, qr: r.qr, note: r.note }));
     });
@@ -780,6 +916,10 @@ class Store extends EventEmitter {
     from = re.test(String(from)) ? String(from) : to.slice(0, 8) + '01';
     if (from > to) throw bad('Začiatok obdobia je po jeho konci.');
     const rows = this.db.prepare('SELECT * FROM revenues WHERE day BETWEEN ? AND ? ORDER BY day DESC, room_name').all(from, to);
+    const shiftMap = new Map();
+    for (const x of this.db.prepare('SELECT * FROM revenue_shifts WHERE day BETWEEN ? AND ? ORDER BY shift_no').all(from, to)) {
+      const k = x.day + ':' + x.room_id; if (!shiftMap.has(k)) shiftMap.set(k, []); shiftMap.get(k).push(x);
+    }
     const e = (c) => Math.round(c) / 100;
     const sum = () => ({ total: 0, card: 0, cash: 0, qr: 0, entries: 0 });
     const add = (a, r) => { a.total += r.total; a.card += r.card; a.cash += r.cash; a.qr += r.qr; a.entries++; };
@@ -788,7 +928,7 @@ class Store extends EventEmitter {
     for (const r of rows) {
       add(total, r);
       if (!byDay.has(r.day)) byDay.set(r.day, { day: r.day, s: sum(), rooms: [] });
-      add(byDay.get(r.day).s, r); byDay.get(r.day).rooms.push(this.revenueOut(r));
+      add(byDay.get(r.day).s, r); byDay.get(r.day).rooms.push(this.revenueOut(r, shiftMap.get(r.day + ':' + r.room_id) || []));
       if (!byRoom.has(r.room_id)) byRoom.set(r.room_id, { roomId: r.room_id, roomName: r.room_name, s: sum() });
       add(byRoom.get(r.room_id).s, r);
     }
@@ -1708,6 +1848,7 @@ class Store extends EventEmitter {
       dayEnd: this.dayEnd(),
       intakeEnded: this.intakeEnded(),     // 2026-12-02: ukončené prijímanie po ambulanciách
       revenueDone: this.revenueDoneToday(), // 2026-12-02: ambulancie s ukončeným dňom (zapísaná tržba, bez súm)
+      shiftsDone: this.shiftsToday(),       // 2026-12-02: uzavreté smeny (pokladňa) – deň pokračuje
       printer: { enabled: s.printer.enabled, lastStatus: lp.status, lastMessage: lp.message, lastCheckedAt: lp.checkedAt },
       previousDayOpen: prev ? { day: prev.day, count: prev.n } : null,
       autoDone: this.autoDoneToday(day),

@@ -245,6 +245,8 @@ function createServer(opts = {}) {
   // 2026-12-02 (Pali): „Ukončiť deň“ so zápisom tržby (sestra len dnes, za svoju ambulanciu)
   app.get('/api/staff/rooms/:id/revenue', requireNurse, (req, res) => res.json(store.todayRevenue(id(req))));
   app.post('/api/staff/rooms/:id/revenue', requireNurse, (req, res) => res.json(store.saveRevenue(id(req), req.body || {}, req.user)));
+  // 2026-12-02 (Pali): uzávierka pokladne pri striedaní smien – deň a rad pacientov pokračujú
+  app.post('/api/staff/rooms/:id/shift', requireNurse, (req, res) => res.json(store.closeShift(id(req), req.body || {}, req.user)));
   app.post('/api/staff/rooms/:id/delay', requireStaff, (req, res) => res.json(store.setRoomDelay(id(req), req.body?.minutes ?? null, req.body?.text)));
   app.post('/api/staff/tickets/:id/room', requireNurse, (req, res) => res.json(store.setHomeRoom(id(req), req.body?.roomId ?? null, req.user.id, req.body?.stage)));
   app.post('/api/staff/tickets/:id/edit', requireNurse, (req, res) => res.json(store.editTicket(id(req), req.body || {}, req.user.id)));
@@ -271,7 +273,7 @@ function createServer(opts = {}) {
   // Záloha databázy na stiahnutie (len správca) – používa sa pri presune na iný server (deploy/lokalny/prenos-udajov.sh).
   // 2026-12-02 (Pali): evidencia tržieb – prehľad, oprava a doplnenie spätne, záznam zmien
   app.get('/api/admin/revenues', requireAdmin, (req, res) => res.json(store.revenues(String(req.query.from || ''), String(req.query.to || ''))));
-  app.put('/api/admin/revenues/:day/:room', requireAdmin, (req, res) => res.json(store.saveRevenue(Number(req.params.room), req.body || {}, req.user, { day: String(req.params.day) })));
+  app.put('/api/admin/revenues/:day/:room', requireAdmin, (req, res) => res.json(store.saveRevenue(Number(req.params.room), req.body || {}, req.user, { day: String(req.params.day), admin: true })));
   app.delete('/api/admin/revenues/:day/:room', requireAdmin, (req, res) => res.json(store.deleteRevenue(String(req.params.day), Number(req.params.room), req.user)));
   app.get('/api/admin/revenues/:day/:room/log', requireAdmin, (req, res) => res.json({ log: store.revenueLog(req.params.day, req.params.room) }));
   app.get('/api/admin/backup', requireAdmin, (req, res, next) => {
