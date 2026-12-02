@@ -570,6 +570,9 @@ tr:has(.off-pill) td.code { color: #6b6b6b; }
 .rev-check { margin: 6px 0 14px; padding: 10px 12px; border-radius: 10px; background: #f4f4f4; font-weight: 600; }
 .rev-check.ok { background: #e9f6ec; color: #155d2b; }
 .rev-check.bad { background: var(--blush, #fde8e9); color: var(--red-dark, #8f1218); }
+.rev-shifts { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: #f4f4f4; }
+.rev-shifts ul { margin: 4px 0 6px 18px; padding: 0; }
+.rv-shifts { margin-top: 4px; }
 @media (max-width: 520px) { .rev-grid { grid-template-columns: 1fr; } }
 .rev-who { margin: 4px 0 14px; padding: 12px; border: 1px solid var(--adna-border, #ddd); border-radius: 10px; }
 .rev-who .lbl { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #555; margin-bottom: 6px; }

@@ -129,3 +129,69 @@ test('pokladňa bez vyvolávania (vypnutá ambulancia, napr. USG): tržba sa zap
   const d = (await admin.get('/api/admin/revenues')).data;
   assert.ok(d.rooms.some((x) => x.roomId === usg.id && x.total === 300));
 });
+
+// 2026-12-02 (Pali): ranná smena uzavrie pokladňu, poobedná pokračuje – tržba dňa = súčet smien
+test('Ukončiť smenu: deň pokračuje, Ukončiť deň zapíše poslednú smenu, deň = súčet smien', async () => {
+  const st0 = (await admin.get('/api/staff/state')).data;
+  const r3 = st0.rooms.find((r) => r.active !== false && r.id !== r1.id && r.id !== r2.id) || null;
+  const room = r3 || r1;
+  if (!r3) {
+    // r1 už má ukončený príjem z predošlého testu – pre tento test stačí, že deň (tržba) ešte ukončený nie je
+    const d = (await admin.get(`/api/staff/rooms/${room.id}/revenue`)).data;
+    if (d.revenue && d.revenue.dayClosed) await admin.del(`/api/admin/revenues/${d.revenue.day}/${room.id}`);
+    await admin.post('/api/staff/day-end', { ended: false, roomId: room.id });
+  }
+  let r = await admin.post(`/api/staff/rooms/${room.id}/shift`, { total: '300', card: '200', cash: '100', qr: '0' });
+  assert.equal(r.status, 400, 'bez mena');
+  r = await admin.post(`/api/staff/rooms/${room.id}/shift`, { total: '300', card: '200', cash: '90', qr: '0', closedBy: 'Ranná Anna' });
+  assert.equal(r.status, 400, 'nesedí súčet');
+  r = await admin.post(`/api/staff/rooms/${room.id}/shift`, { total: '300', card: '200', cash: '100', qr: '0', closedBy: 'Ranná Anna', note: 'ráno' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.shiftNo, 1);
+  assert.equal(r.data.revenue.total, 300);
+  assert.equal(r.data.revenue.dayClosed, false);
+  let st = (await admin.get('/api/staff/state')).data;
+  assert.ok(!st.revenueDone[room.id], 'deň nie je ukončený');
+  assert.equal(st.shiftsDone[room.id].length, 1);
+  assert.equal(st.shiftsDone[room.id][0].closedBy, 'Ranná Anna');
+  assert.equal(st.shiftsDone[room.id][0].total, undefined, 'stav bez súm');
+  // pacienti sa dajú ďalej pridávať aj vyvolávať (smena neukončí príjem)
+  assert.ok(!st.intakeEnded[room.id]);
+  // poobedná smena ukončí deň
+  r = await admin.post(`/api/staff/rooms/${room.id}/revenue`, { total: '200,50', card: '100', cash: '100,50', qr: '0', closedBy: 'Poobedná Eva' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.shiftNo, 2);
+  assert.equal(r.data.revenue.total, 500.5);
+  assert.equal(r.data.revenue.cash, 200.5);
+  assert.equal(r.data.revenue.dayClosed, true);
+  assert.equal(r.data.revenue.closedBy, 'Ranná Anna, Poobedná Eva');
+  assert.equal(r.data.shifts.length, 2);
+  st = (await admin.get('/api/staff/state')).data;
+  assert.ok(st.revenueDone[room.id]);
+  assert.ok(st.intakeEnded[room.id], 'ukončenie dňa ukončí aj prijímanie');
+  // po ukončení dňa sa nová smena uzavrieť nedá, oprava smeny áno
+  r = await admin.post(`/api/staff/rooms/${room.id}/shift`, { total: '1', card: '1', closedBy: 'X' });
+  assert.equal(r.status, 409);
+  r = await admin.post(`/api/staff/rooms/${room.id}/shift`, { shiftNo: 1, total: '310', card: '210', cash: '100', qr: '0' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.revenue.total, 510.5);
+  assert.equal(r.data.revenue.dayClosed, true);
+  // oprava cez Ukončiť deň (staršia Sestra) opraví poslednú smenu
+  r = await admin.post(`/api/staff/rooms/${room.id}/revenue`, { total: '210,50', card: '110', cash: '100,50', qr: '0' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.revenue.total, 520.5);
+  // evidencia správcu a manažéra: deň = súčet smien, smeny v detaile
+  const today = r.data.revenue.day;
+  const f = (await admin.get(`/api/admin/revenues?from=${today}&to=${today}`)).data;
+  const rec = f.days[0].rooms.find((x) => x.roomId === room.id);
+  assert.equal(rec.total, 520.5);
+  assert.equal(rec.shifts.length, 2);
+  assert.equal(rec.shifts[0].closedBy, 'Ranná Anna');
+  const lg = (await admin.get(`/api/admin/revenues/${today}/${room.id}/log`)).data.log;
+  assert.ok(lg.some((x) => x.action === '1. smena'));
+  // zmazanie záznamu správcom zmaže aj smeny
+  assert.equal((await admin.del(`/api/admin/revenues/${today}/${room.id}`)).status, 200);
+  const d = (await admin.get(`/api/staff/rooms/${room.id}/revenue`)).data;
+  assert.equal(d.revenue, null);
+  assert.equal(d.shifts.length, 0);
+});

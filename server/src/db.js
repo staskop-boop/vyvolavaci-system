@@ -131,6 +131,28 @@ CREATE TABLE IF NOT EXISTS revenues (
   updated_by TEXT,
   PRIMARY KEY (day, room_id)
 );
+-- 2026-12-02 (Pali): uzávierka pokladne po smenách – ranná smena uzavrie pokladňu, poobedná pokračuje v ten istý deň.
+-- Tržba dňa v revenues = súčet smien; deň (day_closed = 1) ukončí až posledná smena tlačidlom „Ukončiť deň“.
+CREATE TABLE IF NOT EXISTS revenue_shifts (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  day        TEXT NOT NULL,
+  room_id    INTEGER NOT NULL,
+  room_name  TEXT NOT NULL,
+  shift_no   INTEGER NOT NULL,
+  total      INTEGER NOT NULL,
+  card       INTEGER NOT NULL,
+  cash       INTEGER NOT NULL,
+  qr         INTEGER NOT NULL,
+  note       TEXT,
+  nurse      TEXT,
+  doctor     TEXT,
+  closed_by  TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT,
+  UNIQUE (day, room_id, shift_no)
+);
 CREATE TABLE IF NOT EXISTS revenue_log (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
   day     TEXT NOT NULL,
@@ -303,6 +325,9 @@ function migrate(db) {
   // 2026-11-17: krok vyvolania (nurse | doctor; staršie záznamy NULL = jeden krok) a sestra, ktorá v ambulancii slúžila
   if (!ecols.includes('stage')) db.exec('ALTER TABLE ticket_events ADD COLUMN stage TEXT');
   if (!ecols.includes('nurse')) db.exec('ALTER TABLE ticket_events ADD COLUMN nurse TEXT');
+  // 2026-12-02 (Pali): smeny – riadok tržby môže existovať už po rannej smene, deň je ukončený až s day_closed = 1
+  const rvcols = db.prepare('PRAGMA table_info(revenues)').all().map((c) => c.name);
+  if (!rvcols.includes('day_closed')) db.exec('ALTER TABLE revenues ADD COLUMN day_closed INTEGER NOT NULL DEFAULT 1');
   const ucols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   // v2.1: konto sestry je priradené k pracovisku (ambulancii); null = všetky pracoviská
   if (!ucols.includes('room_id')) db.exec('ALTER TABLE users ADD COLUMN room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL');
