@@ -135,3 +135,29 @@ main > * + * { margin-top: 12px; }
 .on-dot { font-size: 12px; font-weight: 700; white-space: nowrap; }
 .off-dot { font-size: 12px; color: var(--grey); white-space: nowrap; }
 .tbl tr.grp th { text-align: left; background: var(--blush); color: var(--red); font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; }
+
+/* 2026-12-02: tržby (správca) */
+.head-card .btn-sm { margin-left: auto; }
+.fin-today { border: 1.5px solid #eee2e2; border-radius: var(--r-tile); padding: 10px 14px; margin-bottom: 14px; }
+.fin-today-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.fin-today-head b { font-family: var(--font-display); font-weight: 800; font-size: 26px; color: var(--red); font-variant-numeric: tabular-nums; }
+.fin-today .scroll { margin-top: 4px; }
+.fin-h { font-size: 16px; margin: 16px 0 6px; }
+.fin-kpis .kpi b { font-size: 20px; }
+.fin-kpis .fin-main { background: var(--black); border-color: var(--black); color: #fff; grid-column: 1 / -1; }
+.fin-kpis .fin-main b { color: #fff; font-size: 30px; }
+.fin-kpis .fin-main small { color: #ddd; }
+.fin-split { display: flex; height: 12px; border-radius: 6px; overflow: hidden; margin: 12px 0 4px; background: #eee; }
+.fin-split i { display: block; height: 100%; }
+.fin-chart { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 12px; }
+.fin-chart svg { display: block; width: 100%; height: auto; }
+.fin-chart .fin-lbl { font-size: 11px; fill: #5d5b5b; }
+.fin-chart .fin-val { font-size: 10px; fill: var(--black); font-weight: 700; }
+.fin-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 14px; margin-top: 6px; }
+.fin-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.fin-days { margin-top: 14px; }
+.fin-days summary { cursor: pointer; font-weight: 700; font-family: var(--font-display); padding: 8px 0; min-height: 40px; }
+.tbl tr.fin-day td { background: var(--blush); border-top: 2px solid var(--blush-border); }
+.tbl tr.fin-room td:first-child { padding-left: 18px; }
+.tbl tr.fin-sum td { border-top: 2px solid var(--black); }
+.fin-pay { font-size: 13px; color: var(--grey); }

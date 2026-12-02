@@ -69,6 +69,15 @@ async function step(name, fn) { await fn(); passed++; console.log('  ✓ ' + nam
   await admin(`/api/staff/tickets/${k1}/to-doctor`, { direct: true });   // K1 je u lekára
   await admin('/api/staff/cards', { cardNo: 'K3', plannedTime: hhmm(-5), roomId: r1 });
 
+  // tržby (2026-12-02): dnes 1. pokladňa, včera 2. pokladňa, minulý mesiac 1. pokladňa
+  const dIso = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Bratislava' }).format(new Date(ms));
+  const today = dIso(Date.now()), yesterday = dIso(Date.now() - 86400000);
+  const prevMonth = (() => { const d = new Date(today + 'T12:00:00Z'); d.setUTCDate(0); return d.toISOString().slice(0, 8) + '10'; })();
+  const r2 = st.rooms[1].id;
+  await admin(`/api/admin/revenues/${today}/${r1}`, { total: '420', card: '300', cash: '100', qr: '20', closedBy: 'Bc. Nováková' }, 'PUT');
+  await admin(`/api/admin/revenues/${yesterday}/${r2}`, { total: '150,50', card: '100', cash: '50,50', qr: '0', closedBy: 'Bc. Malá' }, 'PUT');
+  await admin(`/api/admin/revenues/${prevMonth}/${r1}`, { total: '1000', card: '600', cash: '400', qr: '0', closedBy: 'Bc. Nováková' }, 'PUT');
+
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ ...devices['Pixel 7'] });
   const page = await ctx.newPage();
@@ -137,6 +146,34 @@ async function step(name, fn) { await fn(); passed++; console.log('  ✓ ' + nam
       await page.evaluate(() => document.getElementById('odpracovane').scrollIntoView());
       await shot(page, 'prehlad-6-odpracovane-dni.png');
     });
+    await step('Tržby: dnešné pokladne a štatistiky za obdobie s grafom (2026-12-02)', async () => {
+      const fin = () => page.textContent('#financie');
+      await page.waitForFunction(() => /Dnes\s*420,00\s€/.test(document.querySelector('#financie')?.innerText || ''), null, { timeout: 8000 });
+      assert.match(await fin(), /uzávierka: Bc\. Nováková/);
+      await page.click('[data-fper="mesiac"]');
+      const monthSum = today.slice(0, 7) === yesterday.slice(0, 7) ? '570,50' : '420,00';
+      await page.waitForFunction((x) => new RegExp(x + '\\s€\\s*spolu všetky pokladne').test(document.querySelector('#financie').innerText), monthSum, { timeout: 8000 });
+      assert.ok(await page.$('#financie .fin-chart svg rect'), 'graf tržieb');
+      assert.match(await fin(), /Po pokladniach/);
+      assert.match(await fin(), /💳 Karta/);
+      await page.click('[data-fper="rok"]');
+      await page.waitForSelector('#financie details[data-fin-days]');
+      if (today.slice(0, 4) === prevMonth.slice(0, 4)) {
+        await page.waitForFunction(() => /Po mesiacoch/.test(document.querySelector('#financie').innerText), null, { timeout: 8000 });
+        assert.match(await fin(), /1\s570,50\s€/);
+      }
+      await page.click('[data-fper="minuly"]');
+      await page.waitForFunction(() => /1\s000,00\s€\s*spolu všetky pokladne/.test(document.querySelector('#financie').innerText), null, { timeout: 8000 });
+      await page.click('[data-fper="vlastne"]');
+      await page.waitForSelector('#financie input[data-fod]');
+      // obdobie sa pamätá po obnovení; späť na mesiac
+      await page.reload(); await page.waitForSelector('#financie input[data-fod]');
+      await page.click('[data-fper="mesiac"]');
+      await page.waitForFunction(() => /spolu všetky pokladne/.test(document.querySelector('#financie').innerText), null, { timeout: 8000 });
+      await page.evaluate(() => document.getElementById('financie').scrollIntoView());
+      await shot(page, 'prehlad-7-trzby.png');
+      if (SHOTS) await (await page.$('#financie')).screenshot({ path: path.join(SHOTS, 'prehlad-7-trzby-vyrez.png') });
+    });
     await step('Lekári za obdobie: Týždeň, Mesiac, Od – do', async () => {
       await page.click('[data-period="tyzden"]');
       await page.waitForSelector('text=Lekári tento týždeň');
@@ -178,6 +215,7 @@ async function step(name, fn) { await fn(); passed++; console.log('  ✓ ' + nam
       const t = await page.textContent('main');
       assert.ok(!/Dnes spolu/.test(t) && !/Lekári dnes|Lekári tento/.test(t));
       assert.ok(!/Odpracované dni/.test(t), 'odpracované dni vidí len správca');
+      assert.ok(!/Tržby|420,00/.test(t), 'tržby vidí len správca');
       assert.equal(await page.textContent('#brand-sub'), 'MUDr. Kováč');
     });
     await step('Bez JavaScriptových chýb', async () => { assert.deepEqual(errors, []); });
