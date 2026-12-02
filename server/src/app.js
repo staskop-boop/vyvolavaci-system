@@ -176,7 +176,7 @@ function createServer(opts = {}) {
   app.get('/api/display/news', (req, res) => res.json(news.publicState()));
   app.get('/api/display/weather', (req, res) => res.json(weather.publicState()));
   app.post('/api/kiosk/tickets', rateLimiter(opts.kioskRateLimit || 60), wrap(async (req, res) => {
-    const r = await store.register(req.body?.requestId, req.body?.deviceId, req.body?.reasonId);
+    const r = await store.register(req.body?.requestId, req.body?.deviceId, req.body?.reasonId, req.body?.patientId);
     res.status(r.duplicate ? 200 : 201).json(r);
   }));
 

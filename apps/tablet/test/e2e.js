@@ -267,8 +267,24 @@ async function step(name, fn) {
     assert.equal(t.homeRoomId, a3.id);
     assert.equal(t.visitReason, 'Hemoroidy');
     await page.locator('#btn-done').tap();
+    // 2026-12-02 (Pali): identifikátor – po výbere posledné 4 číslice rodného čísla, až potom lístok
+    await api('PUT', '/api/admin/settings', { kiosk: { askId: true } });
+    await page.goto(BASE + '/tablet/');
+    await page.locator('#reasons').waitFor({ state: 'visible' });
+    await page.locator('.reason-btn', { hasText: 'Hemoroidy' }).tap();
+    await page.locator('#screen-id').waitFor({ state: 'visible' });
+    assert.ok(await page.locator('#id-ok').isDisabled());
+    for (const k of ['0', '4', '2', '9', 'back', '3']) await page.locator(`.keypad [data-key="${k}"]`).tap();
+    await shot('9-identifikator');
+    await page.locator('#id-ok').tap();
+    await page.locator('#screen-result').waitFor({ state: 'visible' });
+    const code2 = await page.locator('#ticket-code').innerText();
+    const t2 = (await tickets()).find((x) => x.code === code2);
+    assert.equal(t2.staffNote, '0423');
+    assert.equal(t2.homeRoomId, a3.id);
+    await page.locator('#btn-done').tap();
     // vypnutie → späť jedno tlačidlo
-    await api('PUT', '/api/admin/settings', { kiosk: { reasonsEnabled: false } });
+    await api('PUT', '/api/admin/settings', { kiosk: { reasonsEnabled: false, askId: false } });
     await page.goto(BASE + '/tablet/');
     await page.locator('#btn-register').waitFor({ state: 'visible' });
     assert.ok(await page.locator('#reasons').isHidden());

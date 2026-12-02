@@ -2229,6 +2229,8 @@
           do spoločného radu Amb. 1 a 2 (TV 1), na konkrétnu ambulanciu (napr. hemoroidy → Ambulancia č. 3, USG → Ambulancia č. 4) alebo do spoločného radu TV 2.
           Ak cieľová ambulancia dnes neordinuje alebo v nej nie je zadaný lekár, pacient ide do spoločného radu Amb. 1 a 2. Výber vidí sestra pri čísle pacienta.</p>
         <label class="check"><input type="checkbox" id="k-on" ${s.kiosk && s.kiosk.reasonsEnabled ? 'checked' : ''}> Zapnúť výber v kiosku</label>
+        <label class="check"><input type="checkbox" id="k-id" ${s.kiosk && s.kiosk.askId ? 'checked' : ''}> Pred vydaním lístka pýtať identifikátor – posledné 4 číslice rodného čísla</label>
+        <p class="hint">Identifikátor sa uloží k číslu pacienta (vidí ho len personál, nie TV ani lístok) a po skončení dňa sa vymaže.</p>
         <table id="tbl-kiosk"><thead><tr><th>Text na tlačidle</th><th style="width:300px">Kam pacient pôjde</th><th style="width:60px"></th></tr></thead><tbody>
           ${((s.kiosk && s.kiosk.reasons) || []).map((k) => kioskRow(k, rooms)).join('')}
         </tbody></table>
@@ -2480,7 +2482,7 @@
       e.preventDefault();
       const reasons = [...kTbody.querySelectorAll('tr')].map((tr) => ({ id: tr.dataset.kid || undefined, label: tr.querySelector('.k-label').value.trim(), target: tr.querySelector('.k-target').value }))
         .filter((r) => r.label);
-      try { await api('/api/admin/settings', { method: 'PUT', body: { kiosk: { reasonsEnabled: document.getElementById('k-on').checked, reasons } } }); toast('Kiosk bol uložený.', 'ok'); renderAdmin(); }
+      try { await api('/api/admin/settings', { method: 'PUT', body: { kiosk: { reasonsEnabled: document.getElementById('k-on').checked, askId: document.getElementById('k-id').checked, reasons } } }); toast('Kiosk bol uložený.', 'ok'); renderAdmin(); }
       catch (e2) { handleError(e2); }
     };
     $view.querySelectorAll('[data-room-del]').forEach((b) => { b.onclick = async () => {

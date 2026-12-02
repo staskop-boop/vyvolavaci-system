@@ -21,6 +21,22 @@
   <p class="hint">Nepotrebujete zadávať žiadne osobné údaje.</p>
 </main>
 
+<!-- 2026-12-02 (Pali): identifikátor – posledné 4 číslice rodného čísla (zobrazí sa, len keď je zapnutý v Nastaveniach → Kiosk) -->
+<main id="screen-id" class="screen" hidden aria-live="polite">
+  <p class="lead">Zadajte posledné <b>4 číslice</b> svojho rodného čísla.</p>
+  <div id="id-boxes" class="id-boxes" aria-label="Zadané číslice"><span></span><span></span><span></span><span></span></div>
+  <p id="id-error" class="id-error" hidden></p>
+  <div class="keypad" role="group" aria-label="Číselná klávesnica">
+    <button type="button" data-key="1">1</button><button type="button" data-key="2">2</button><button type="button" data-key="3">3</button>
+    <button type="button" data-key="4">4</button><button type="button" data-key="5">5</button><button type="button" data-key="6">6</button>
+    <button type="button" data-key="7">7</button><button type="button" data-key="8">8</button><button type="button" data-key="9">9</button>
+    <button type="button" data-key="back" class="k-fn" aria-label="Zmazať poslednú číslicu">⌫</button><button type="button" data-key="0">0</button>
+    <button type="button" data-key="ok" class="k-ok" id="id-ok" disabled>Potvrdiť</button>
+  </div>
+  <button id="id-cancel" class="ghost-btn" type="button">Späť</button>
+  <p class="hint">Číslo vidí len sestra, na obrazovke ani na lístku sa nezobrazí.</p>
+</main>
+
 <main id="screen-busy" class="screen" hidden aria-live="polite">
   <div class="spinner" aria-hidden="true"></div>
   <p class="lead" id="busy-text">Prideľujem poradové číslo…</p>
