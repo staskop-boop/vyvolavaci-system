@@ -397,7 +397,9 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await A.locator('#rev-check.bad', { hasText: 'nesedí' }).waitFor();
     await A.click('#m-ok');
     await A.locator('#m-err', { hasText: 'nesedí' }).waitFor();
-    await A.fill('#rev-qr', '50');
+    await A.fill('#rev-qr', '30');
+    // 2026-12-02 (Pali): platba faktúrou so splatnosťou sa ráta do súčtu
+    await A.fill('#rev-invoice', '20');
     await A.locator('#rev-check.ok', { hasText: 'Súčet sedí' }).waitFor();
     if (await A.locator('#rev-who-no').count()) { await A.click('#rev-who-no'); }
     await A.fill('#rev-who', 'Sestra Testová');
@@ -423,6 +425,7 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await A.click('.tab[data-view=revenue]');
     await A.locator('.rv-kpi.rv-main', { hasText: '1 250,50 €' }).waitFor();
     await A.locator('#tbl-revenue', { hasText: 'Sestra Testová' }).waitFor();
+    await A.locator('.rv-kpi', { hasText: 'Faktúra' }).locator('b', { hasText: '20,00 €' }).waitFor();
     await A.locator('.rv-chart svg rect').first().waitFor();
     await shot(A, '28-trzby-spravca');
     // test pokračuje s otvorenou ambulanciou – záznam zmaže správca a príjem sa obnoví

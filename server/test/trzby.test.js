@@ -195,3 +195,62 @@ test('Ukončiť smenu: deň pokračuje, Ukončiť deň zapíše poslednú smenu,
   assert.equal(d.revenue, null);
   assert.equal(d.shifts.length, 0);
 });
+
+// 2026-12-02 (Pali): „niektorí pacienti platia faktúrou so splatnosťou“ – faktúra ako ďalší spôsob platby
+test('Faktúra: v smene, v dni, v evidencii aj u manažéra; starší zápis bez faktúry = 0', async () => {
+  const room = (await admin.post('/api/admin/rooms', { name: 'Pokladňa faktúry' })).data;
+  await admin.put(`/api/admin/rooms/${room.id}`, { name: room.name, sortOrder: 20, active: false });
+  // súčet musí sedieť aj s faktúrou
+  let r = await admin.post(`/api/staff/rooms/${room.id}/shift`, { total: '1500', card: '100', cash: '0', qr: '0', closedBy: 'Ranná' });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error.message, /faktúra/);
+  r = await admin.post(`/api/staff/rooms/${room.id}/shift`, { total: '1500', card: '100', cash: '0', qr: '0', invoice: '1 400', closedBy: 'Ranná' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.shifts[0].invoice, 1400);
+  assert.equal(r.data.revenue.invoice, 1400);
+  assert.equal(r.data.revenue.dayClosed, false);
+  // Ukončiť deň zo staršej Sestry (bez poľa faktúra) – faktúra = 0, deň = súčet smien
+  r = await admin.post(`/api/staff/rooms/${room.id}/revenue`, { total: '50', card: '50', cash: '0', qr: '0', closedBy: 'Poobedná' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.revenue.total, 1550);
+  assert.equal(r.data.revenue.invoice, 1400);
+  assert.equal(r.data.shifts[1].invoice, 0);
+  const today = r.data.revenue.day;
+  const f = (await admin.get(`/api/admin/revenues?from=${today}&to=${today}`)).data;
+  assert.ok(f.total.invoice >= 1400);
+  assert.equal(f.rooms.find((x) => x.roomId === room.id).invoice, 1400);
+  assert.ok(f.months.every((x) => typeof x.invoice === 'number'));
+  const lg = (await admin.get(`/api/admin/revenues/${today}/${room.id}/log`)).data.log;
+  assert.equal(lg[0].invoice, 1400);
+  // správca spätne: faktúra sa zapíše; bez faktúry = 0
+  const y = new Date(Date.parse(today + 'T12:00:00Z') - 86400000).toISOString().slice(0, 10);
+  r = await admin.put(`/api/admin/revenues/${y}/${room.id}`, { total: '200', card: '0', cash: '0', qr: '0', invoice: '200' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.revenue.invoice, 200);
+  r = await admin.put(`/api/admin/revenues/${y}/${room.id}`, { total: '200', card: '200', cash: '0', qr: '0' });
+  assert.equal(r.data.revenue.invoice, 0);
+  // manažér: denný prehľad aj Financie
+  const get = (p) => fetch(s.base + p, { headers: { Authorization: 'Bearer ' + KLUC } }).then((x) => x.json());
+  const fin = await get(`/api/manazer/financie?from=${today}&to=${today}`);
+  assert.equal(fin.rooms.find((x) => x.roomId === room.id).invoice, 1400);
+});
+
+test('migrácia: staršia databáza bez stĺpca faktúra dostane invoice = 0', () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const path = require('node:path');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'adna-fakt-')), 'stara.db');
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE revenues (day TEXT NOT NULL, room_id INTEGER NOT NULL, room_name TEXT NOT NULL, total INTEGER NOT NULL, card INTEGER NOT NULL,
+    cash INTEGER NOT NULL, qr INTEGER NOT NULL, note TEXT, nurse TEXT, doctor TEXT, closed_by TEXT, created_at TEXT NOT NULL, created_by TEXT,
+    updated_at TEXT NOT NULL, updated_by TEXT, PRIMARY KEY (day, room_id));
+    INSERT INTO revenues VALUES ('2026-12-01', 1, 'Amb. 1', 10000, 6000, 4000, 0, '', NULL, NULL, 'X', '2026-12-01T17:00:00Z', NULL, '2026-12-01T17:00:00Z', NULL);`);
+  old.close();
+  const db = require('../src/db').open(file);
+  const r = db.prepare('SELECT invoice, total FROM revenues').get();
+  assert.equal(r.invoice, 0);
+  assert.equal(r.total, 10000);
+  assert.ok(db.prepare('PRAGMA table_info(revenue_shifts)').all().some((c) => c.name === 'invoice'));
+  db.close();
+});

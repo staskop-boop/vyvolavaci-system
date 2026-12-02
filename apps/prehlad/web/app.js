@@ -156,7 +156,7 @@
   // ---------- 2026-12-02 (Pali): Tržby – „doplň mi tam aj štatistiky tržieb“: dnešný stav pokladní + štatistiky za obdobie
   // (spolu, karta / hotovosť / QR, priemer na deň, graf, po pokladniach, mesiacoch, týždňoch a dňoch so smenami). Len správca. ----------
   const eur = (x) => (x == null ? '–' : Number(x).toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €');
-  const PAY = [['card', '💳 Karta', '#1A1A1A'], ['cash', '💶 Hotovosť', '#BC1A21'], ['qr', '📱 QR kód', '#9a9a9a']];
+  const PAY = [['card', '💳 Karta', '#1A1A1A'], ['cash', '💶 Hotovosť', '#BC1A21'], ['qr', '📱 QR kód', '#9a9a9a'], ['invoice', '🧾 Faktúra', '#e8939c']];
   const FIN_PERIODS = [['dnes', 'Dnes'], ['tyzden', 'Týždeň'], ['mesiac', 'Mesiac'], ['minuly', 'Minulý mesiac'], ['d30', '30 dní'], ['rok', 'Rok'], ['vlastne', 'Od – do']];
   const MES = ['január', 'február', 'marec', 'apríl', 'máj', 'jún', 'júl', 'august', 'september', 'október', 'november', 'december'];
   function finRange() {
@@ -209,7 +209,7 @@
       <line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="#d9cfcf"/>${bars}</svg></div>
       <div class="fin-legend">${PAY.map(([, l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}</div>`;
   }
-  const payLine = (x) => `💳 ${eur(x.card)} · 💶 ${eur(x.cash)} · 📱 ${eur(x.qr)}`;
+  const payLine = (x) => `💳 ${eur(x.card)} · 💶 ${eur(x.cash)} · 📱 ${eur(x.qr)}${x.invoice ? ` · 🧾 ${eur(x.invoice)}` : ''}`;
 
   function renderFinance(st) {
     if (!S.user || S.user.role !== 'admin') return '';
@@ -246,7 +246,7 @@
       const missing = r.missing.filter((m) => !m.today);
       const dayRows = r.days.map((d) => `<tr class="fin-day"><td><b>${esc(fmtDay(d.day))}</b></td><td class="num"><b>${eur(d.total)}</b></td></tr>
         ${d.rooms.map((x) => `<tr class="fin-room"><td>${esc(x.roomName)}<div class="hint fin-pay">${payLine(x)}</div><div class="hint">uzávierka: ${esc(x.closedBy || '–')}${x.doctor ? ` · ${esc(x.doctor)}` : ''}${x.dayClosed === false ? ' · <b>deň ešte beží</b>' : ''}${x.note ? ` · ${esc(x.note)}` : ''}</div>
-          ${x.shifts && x.shifts.length > 1 ? `<div class="hint">${x.shifts.map((y) => `${y.shiftNo}. smena: <b>${eur(y.total)}</b>${y.closedBy ? ` – ${esc(y.closedBy)}` : ''}`).join('<br>')}</div>` : ''}</td>
+          ${x.shifts && x.shifts.length > 1 ? `<div class="hint">${x.shifts.map((y) => `${y.shiftNo}. smena: <b>${eur(y.total)}</b>${y.invoice ? ` (faktúra ${eur(y.invoice)})` : ''}${y.closedBy ? ` – ${esc(y.closedBy)}` : ''}`).join('<br>')}</div>` : ''}</td>
           <td class="num">${eur(x.total)}</td></tr>`).join('')}`).join('');
       body = `<p class="hint">${from === to ? esc(fmtDay(from)) : `${esc(fmtDay(from))} – ${esc(fmtDay(to))}`}</p>
         ${missing.length ? `<div class="banner warn" role="alert">⚠ Chýba zápis tržby: ${missing.map((m) => `${esc(fmtDay(m.day))} – ${esc(m.roomName)}`).join(' · ')}</div>` : ''}
