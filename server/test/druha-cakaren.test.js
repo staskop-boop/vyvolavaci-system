@@ -139,6 +139,25 @@ test('druhá čakáreň: Amb. 3 a USG na TV 2, výber v kiosku', async (t) => {
     assert.equal(r2.data.ticket.screen, 1);
   });
 
+  await t.test('kiosk s identifikátorom: posledné 4 číslice rodného čísla, len pre personál', async () => {
+    let r = await admin.put('/api/admin/settings', { kiosk: { askId: true } });
+    assert.equal(r.status, 200);
+    assert.equal((await kiosk.get('/api/public/config')).data.kioskAskId, true);
+    for (const bad of [undefined, '123', '12345', 'abcd']) {
+      r = await kiosk.post('/api/kiosk/tickets', { requestId: crypto.randomUUID(), reasonId: 'varixy', ...(bad ? { patientId: bad } : {}) });
+      assert.equal(r.status, 400, String(bad)); assert.equal(r.data.error.code, 'BAD_ID');
+    }
+    r = await kiosk.post('/api/kiosk/tickets', { requestId: crypto.randomUUID(), reasonId: 'varixy', patientId: '0423' });
+    assert.equal(r.status, 201, JSON.stringify(r.data));
+    assert.ok(!JSON.stringify(r.data).includes('0423'), 'kiosk odpoveď identifikátor neobsahuje');
+    const tk = (await admin.get('/api/staff/state')).data.tickets.find((x) => x.code === r.data.ticket.code);
+    assert.equal(tk.staffNote, '0423');
+    assert.ok(!JSON.stringify((await kiosk.get('/api/display/state')).data).includes('0423'), 'TV identifikátor nevidí');
+    await admin.put('/api/admin/settings', { kiosk: { askId: false } });
+    r = await reg('varixy');
+    assert.equal(r.status, 201, 'vypnuté → bez identifikátora');
+  });
+
   await t.test('nastavenie kiosku sa kontroluje', async () => {
     let r = await admin.put('/api/admin/settings', { kiosk: { reasons: [{ label: 'X', target: 'kamkolvek' }] } });
     assert.equal(r.status, 400);

@@ -72,6 +72,9 @@ const DEFAULT_SETTINGS = {
   // Ak cieľová ambulancia dnes neordinuje (alebo nie je zapnutá), pacient ide do spoločného radu obrazovky 1.
   kiosk: {
     reasonsEnabled: false,
+    // 2026-12-02 (Pali): pacient v kiosku zadá identifikátor = posledné 4 číslice rodného čísla, až potom dostane lístok.
+    // Uloží sa ako identifikátor pacienta (vidí ho len personál, nikdy TV ani lístok) a po skončení dňa sa vymaže.
+    askId: false,
     reasons: [
       { id: 'varixy', label: 'Kŕčové žily (varixy)', target: 'tv:1' },
       { id: 'nohy', label: 'Opuchy, bolesti alebo kŕče nôh', target: 'tv:1' },
@@ -454,6 +457,7 @@ class Store extends EventEmitter {
     if (!v || typeof v !== 'object') throw bad('Chýba nastavenie kiosku.');
     const out = { ...cur };
     if ('reasonsEnabled' in v) out.reasonsEnabled = !!v.reasonsEnabled;
+    if ('askId' in v) out.askId = !!v.askId;
     if ('reasons' in v) {
       if (!Array.isArray(v.reasons) || v.reasons.length > 12) throw bad('Kiosk môže ponúkať najviac 12 možností.');
       const ids = new Set();
@@ -961,7 +965,7 @@ class Store extends EventEmitter {
   formatCode(prefix, seq) { return prefix + String(seq).padStart(3, '0'); }
 
   /** Registrácia pacienta – idempotentná podľa requestId. */
-  async register(requestId, deviceId, reasonId) {
+  async register(requestId, deviceId, reasonId, patientId) {
     if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{8,100}$/.test(requestId)) throw bad('Chýba alebo je neplatný identifikátor požiadavky.');
     const dev = typeof deviceId === 'string' ? deviceId.slice(0, 60) : null;
     const settings = this.getSettings();
@@ -972,15 +976,21 @@ class Store extends EventEmitter {
       if (ended) throw new AppError(409, 'DAY_ENDED', 'Príjem pacientov je na dnes ukončený. Obráťte sa, prosím, na sestru.');
       // 2026-12-02: výber v kiosku (ak je zapnutý) určí ambulanciu alebo obrazovku; bez výberu ako doteraz (spoločný, obrazovka 1)
       const target = this.kioskTarget(reasonId);
+      // 2026-12-02 (Pali): identifikátor z kiosku – posledné 4 číslice rodného čísla (len keď je zapnutý)
+      let ident = null;
+      if (settings.kiosk && settings.kiosk.askId) {
+        ident = String(patientId == null ? '' : patientId).replace(/\s+/g, '');
+        if (!/^\d{4}$/.test(ident)) throw new AppError(400, 'BAD_ID', 'Zadajte, prosím, posledné 4 číslice svojho rodného čísla.');
+      }
       if (target.homeRoomId != null) this.requireDoctor(target.homeRoomId, { kiosk: true });
       else this.requireDoctor(null, { kiosk: true, screen: target.label ? target.screen : null });
       const day = clock.today();
       const { last_seq: seq } = this.db.prepare(`INSERT INTO day_counters (day, last_seq) VALUES (?, 1)
         ON CONFLICT(day) DO UPDATE SET last_seq = last_seq + 1 RETURNING last_seq`).get(day);
       const now = clock.nowIso();
-      const id = Number(this.db.prepare(`INSERT INTO tickets (day, seq, code, status, created_at, request_id, device_id, print_status, home_room_id, screen, visit_reason)
-        VALUES (?, ?, ?, 'waiting', ?, ?, ?, 'pending', ?, ?, ?)`).run(day, seq, this.formatCode(settings.ticketPrefix, seq), now, requestId, dev,
-        target.homeRoomId, target.screen === 2 ? 2 : null, target.label).lastInsertRowid);
+      const id = Number(this.db.prepare(`INSERT INTO tickets (day, seq, code, status, created_at, request_id, device_id, print_status, home_room_id, screen, visit_reason, staff_note)
+        VALUES (?, ?, ?, 'waiting', ?, ?, ?, 'pending', ?, ?, ?, ?)`).run(day, seq, this.formatCode(settings.ticketPrefix, seq), now, requestId, dev,
+        target.homeRoomId, target.screen === 2 ? 2 : null, target.label, ident).lastInsertRowid);
       this.db.prepare("INSERT INTO ticket_events (ticket_id, type, at) VALUES (?, 'created', ?)").run(id, now);
       return { id, duplicate: false };
     });
@@ -1711,6 +1721,7 @@ class Store extends EventEmitter {
       recentCount: s.recentCount, printEnabled: s.printer.enabled, ticketInstruction: s.ticketInstruction, dayEnded: !!this.dayEnd(),
       // 2026-12-02: výber „s čím prichádzate“ v kiosku – null = vypnutý (kiosk má jedno tlačidlo ako doteraz)
       kioskReasons: s.kiosk && s.kiosk.reasonsEnabled ? s.kiosk.reasons.map((r) => ({ id: r.id, label: r.label })) : null,
+      kioskAskId: !!(s.kiosk && s.kiosk.askId),
       day: clock.today(), serverTime: clock.nowIso() };
   }
 

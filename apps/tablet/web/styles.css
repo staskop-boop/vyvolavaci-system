@@ -70,3 +70,16 @@ body {
 }
 .reason-btn:active { transform: scale(0.97); filter: brightness(0.95); }
 @media (max-width: 640px) { .reasons { grid-template-columns: 1fr; } }
+/* 2026-12-02: identifikátor – posledné 4 číslice rodného čísla, veľká číselná klávesnica */
+.id-boxes { display: flex; gap: 2vw; }
+.id-boxes span { width: clamp(56px, 9vw, 110px); height: clamp(70px, 11vw, 130px); border: 3px solid var(--adna-border); border-radius: 18px;
+  display: flex; align-items: center; justify-content: center; font-size: clamp(40px, 7vw, 90px); font-weight: 800; background: #fff; color: var(--adna-text); }
+.id-boxes span.filled { border-color: var(--adna-primary); }
+.id-error { margin: 0; font-size: clamp(20px, 2.6vw, 30px); font-weight: 700; color: var(--adna-primary); }
+.id-error[hidden] { display: none; }
+.keypad { display: grid; grid-template-columns: repeat(3, clamp(90px, 15vw, 180px)); gap: 1.6vh 1.6vw; }
+.keypad button { font: inherit; font-weight: 700; font-size: clamp(30px, 5vw, 60px); min-height: clamp(64px, 9vh, 110px); border-radius: 20px;
+  border: 2px solid var(--adna-border); background: #fff; color: var(--adna-text); cursor: pointer; }
+.keypad button:active { transform: scale(0.97); }
+.keypad .k-ok { background: linear-gradient(135deg, var(--adna-primary), var(--adna-accent)); color: #fff; border: 0; font-size: clamp(20px, 3vw, 34px); }
+.keypad .k-ok:disabled { filter: grayscale(0.6) opacity(0.5); }

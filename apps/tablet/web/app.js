@@ -13,7 +13,7 @@
 
   // ---------- pomocné ----------
   function show(name) {
-    for (const s of ['start', 'busy', 'result', 'error']) $('screen-' + s).hidden = s !== name;
+    for (const s of ['start', 'id', 'busy', 'result', 'error']) $('screen-' + s).hidden = s !== name;
   }
   function deviceId() {
     try { if (window.AdNaNative && AdNaNative.getDeviceId) return String(AdNaNative.getDeviceId()).slice(0, 60); } catch {}
@@ -74,19 +74,44 @@
   }
 
   // ---------- registrácia ----------
-  async function register(resume, reasonId) {
-    if (locked && !resume) return;
+  // 2026-12-02 (Pali): pred vydaním lístka pacient zadá posledné 4 číslice rodného čísla (ak je to zapnuté)
+  let idDigits = '', idReason = null;
+  function renderId() {
+    $('id-boxes').querySelectorAll('span').forEach((b, i) => { b.textContent = idDigits[i] ? '•' : ''; b.classList.toggle('filled', !!idDigits[i]); });
+    $('id-ok').disabled = idDigits.length !== 4;
+  }
+  function askId(reasonId) {
+    idDigits = ''; idReason = reasonId || null;
+    $('id-error').hidden = true;
+    renderId();
+    show('id');
+    clearTimeout(idTimer); idTimer = setTimeout(backToStart, 60000);   // nikto nedokončil → späť na začiatok
+  }
+  let idTimer = null;
+  function idKey(k) {
+    clearTimeout(idTimer); idTimer = setTimeout(backToStart, 60000);
+    if (k === 'back') idDigits = idDigits.slice(0, -1);
+    else if (k === 'ok') { if (idDigits.length === 4) { clearTimeout(idTimer); const d = idDigits; idDigits = ''; renderId(); register(false, idReason, d, true); } return; }
+    else if (/^\d$/.test(k) && idDigits.length < 4) idDigits += k;
+    $('id-error').hidden = true;
+    renderId();
+  }
+
+  async function register(resume, reasonId, patientId, fromId) {
+    if (!resume && !fromId && config.kioskAskId) { if (locked) return; askId(reasonId); return; }
+    if (locked && !resume && !fromId) return;
     locked = true;
     $('btn-register').disabled = true;
     let pending = loadPending();
-    if (!pending) { pending = { requestId: uuid(), startedAt: Date.now(), reasonId: reasonId || null }; savePending(pending); }
+    if (!pending) { pending = { requestId: uuid(), startedAt: Date.now(), reasonId: reasonId || null, patientId: patientId || null }; savePending(pending); }
     show('busy');
     $('busy-text').textContent = 'Prideľujem poradové číslo…';
 
     for (let attempt = 0; ; attempt++) {
       try {
         const r = await api('/api/kiosk/tickets', {
-          body: { requestId: pending.requestId, deviceId: deviceId(), ...(pending.reasonId ? { reasonId: pending.reasonId } : {}) },
+          body: { requestId: pending.requestId, deviceId: deviceId(), ...(pending.reasonId ? { reasonId: pending.reasonId } : {}),
+            ...(pending.patientId ? { patientId: pending.patientId } : {}) },
           timeoutMs: 20000, // server môže čakať na tlačiareň
         });
         clearPending();
@@ -100,6 +125,7 @@
           continue;
         }
         if (!transient) clearPending(); // požiadavka bola odmietnutá – ďalší pokus dostane nový identifikátor
+        if (e.code === 'BAD_ID') { locked = false; askId(pending.reasonId); $('id-error').textContent = '⚠ ' + e.message; $('id-error').hidden = false; return; }
         showError(e, transient);
         return;
       }
@@ -140,6 +166,7 @@
 
   function backToStart() {
     clearInterval(countdownTimer);
+    clearTimeout(idTimer); idDigits = ''; idReason = null;
     countdownTimer = null;
     show('start');
     // Krátka ochranná pauza, aby dotyk na „Hotovo“ nespustil hneď novú registráciu.
@@ -151,6 +178,8 @@
   $('btn-register').addEventListener('pointerdown', (e) => { e.preventDefault(); register(false); });
   $('btn-register').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); register(false); } });
   $('btn-done').addEventListener('click', backToStart);
+  document.querySelectorAll('.keypad [data-key]').forEach((b) => b.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!b.disabled) idKey(b.dataset.key); }));
+  $('id-cancel').addEventListener('click', backToStart);
   $('btn-retry').addEventListener('click', () => register(true));
   $('btn-cancel').addEventListener('click', () => { clearPending(); backToStart(); });
   document.addEventListener('contextmenu', (e) => e.preventDefault());
