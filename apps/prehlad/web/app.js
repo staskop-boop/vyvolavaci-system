@@ -8,7 +8,9 @@
   const $ = (s, r = document) => r.querySelector(s);
   const S = { user: null, staff: null, conn: null, today: null, todayErr: null, week: null, lastAt: 0, statsTimer: null,
     // obdobie tabuľky lekárov (správca): dnes / tyzden / mesiac / rok / vlastne – pamätá sa v telefóne
-    period: (() => { try { return JSON.parse(localStorage.getItem('adna-prehlad-obdobie')) || { p: 'dnes' }; } catch { return { p: 'dnes' }; } })(), weekErr: null, docToday: null };
+    period: (() => { try { return JSON.parse(localStorage.getItem('adna-prehlad-obdobie')) || { p: 'dnes' }; } catch { return { p: 'dnes' }; } })(), weekErr: null, docToday: null,
+    // obdobie štatistík tržieb (správca) – pamätá sa v telefóne
+    finPeriod: (() => { try { return JSON.parse(localStorage.getItem('adna-prehlad-trzby')) || { p: 'mesiac' }; } catch { return { p: 'mesiac' }; } })(), fin: null, finErr: null, finToday: null, finDaysOpen: null };
   const view = $('#view');
 
   const fmtMin = (m) => (m == null ? '–' : m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}` : `${m} min`);
@@ -31,7 +33,7 @@
   function showLogin(msg) {
     if (S.conn) { S.conn.stop(); S.conn = null; }
     clearInterval(S.statsTimer);
-    S.user = null; S.staff = null; S.today = null; S.todayErr = null; S.week = null; S.weekErr = null; S.docToday = null; S.nurseWeek = null; S.work = null; S.workErr = null;   // po odhlásení nič z predchádzajúceho konta
+    S.user = null; S.staff = null; S.today = null; S.todayErr = null; S.week = null; S.weekErr = null; S.docToday = null; S.nurseWeek = null; S.work = null; S.workErr = null; S.fin = null; S.finErr = null; S.finToday = null;   // po odhlásení nič z predchádzajúceho konta
     $('#topbar').hidden = true;
     view.innerHTML = `<section class="card login">
       <img class="login-logo" src="adna-logo.png" alt="AdNa s.r.o.">
@@ -91,16 +93,17 @@
     if (S.user.role === 'admin') {
       const td = isoDay(new Date());
       const { from, to } = periodRange();
-      let docToday = null, nurseWeek = null, week = null, weekErr = null, work = null, workErr = null, finToday = null, finMonth = null;
-      [docToday, nurseWeek, week, work, finToday, finMonth] = await Promise.all([
+      const fr = finRange();
+      let docToday = null, nurseWeek = null, week = null, weekErr = null, work = null, workErr = null, finToday = null, fin = null, finErr = null;
+      [docToday, nurseWeek, week, work, finToday, fin] = await Promise.all([
         api(`/api/admin/stats?from=${td}&to=${td}&groupBy=doctor`).catch(() => null),
         api(`/api/admin/stats?from=${from}&to=${to}&groupBy=nurse`).catch(() => null),
         api(`/api/admin/stats?from=${from}&to=${to}&groupBy=doctor`).catch((e) => { weekErr = e.message; return null; }),
         api(`/api/admin/work-days?from=${from}&to=${to}`).catch((e) => { workErr = e.message; return null; }),
         api(`/api/admin/revenues?from=${td}&to=${td}`).catch(() => null),
-        api(`/api/admin/revenues?from=${td.slice(0, 8)}01&to=${td}`).catch(() => null)]);
+        api(`/api/admin/revenues?from=${fr.from}&to=${fr.to}`).catch((e) => { finErr = e.message; return null; })]);
       if (seq !== statsSeq) return;   // medzitým sa prepnulo obdobie – výsledok patrí novšiemu dopytu
-      Object.assign(S, { docToday, nurseWeek, week, weekErr, work, workErr, finToday, finMonth });
+      Object.assign(S, { docToday, nurseWeek, week, weekErr, work, workErr, finToday, fin, finErr });
     }
     if (seq !== statsSeq) return;
     render();
@@ -123,6 +126,7 @@
       <section class="card head-card">
         <div><h1>${esc(fmtDay(st.day))}</h1><p class="hint">Aktualizované ${fmtTime(st.serverTime)} · obnovuje sa samo</p></div>
         ${st.dayEnd ? `<span class="pill pill-dark">Deň ukončený o ${fmtTime(st.dayEnd.at)}</span>` : ''}
+        ${S.user.role === 'admin' ? '<a class="btn btn-sm" href="#financie">💶 Tržby</a>' : ''}
       </section>
       ${(st.autoDone || []).map((a) => `<div class="banner warn" role="alert">⚠ Pacient č. <b>${esc(a.code)}</b>${a.room ? ` (${esc(a.room)})` : ''} bol o ${fmtTime(a.at)} ukončený automaticky – ${esc(a.note || 'zabudnuté ukončenie')}${a.who ? `: <b>${esc(a.who)}</b>` : ''} (od ${fmtTime(a.since)}).</div>`).join('')}
       ${st.announcement ? `<div class="banner info">Oznam na TV: ${esc(st.announcement.text || '')}</div>` : ''}
@@ -149,27 +153,121 @@
 
   const pac = (n) => (n === 1 ? 'pacienta' : 'pacientov');
 
-  // ---------- 2026-12-02 (Pali): Financie – dnešná tržba všetkých pokladní (ambulancií) a súčet za mesiac ----------
-  const eur = (x) => Number(x || 0).toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  // ---------- 2026-12-02 (Pali): Tržby – „doplň mi tam aj štatistiky tržieb“: dnešný stav pokladní + štatistiky za obdobie
+  // (spolu, karta / hotovosť / QR, priemer na deň, graf, po pokladniach, mesiacoch, týždňoch a dňoch so smenami). Len správca. ----------
+  const eur = (x) => (x == null ? '–' : Number(x).toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €');
+  const PAY = [['card', '💳 Karta', '#1A1A1A'], ['cash', '💶 Hotovosť', '#BC1A21'], ['qr', '📱 QR kód', '#9a9a9a']];
+  const FIN_PERIODS = [['dnes', 'Dnes'], ['tyzden', 'Týždeň'], ['mesiac', 'Mesiac'], ['minuly', 'Minulý mesiac'], ['d30', '30 dní'], ['rok', 'Rok'], ['vlastne', 'Od – do']];
+  const MES = ['január', 'február', 'marec', 'apríl', 'máj', 'jún', 'júl', 'august', 'september', 'október', 'november', 'december'];
+  function finRange() {
+    const today = isoDay(new Date()), P = S.finPeriod || { p: 'mesiac' };
+    const d = new Date(today + 'T12:00:00Z'), iso = (x) => x.toISOString().slice(0, 10);
+    let from = today, to = today;
+    if (P.p === 'tyzden') { d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); from = iso(d); }
+    else if (P.p === 'mesiac') from = today.slice(0, 8) + '01';
+    else if (P.p === 'minuly') { d.setUTCDate(0); to = iso(d); from = to.slice(0, 8) + '01'; }
+    else if (P.p === 'd30') { d.setUTCDate(d.getUTCDate() - 29); from = iso(d); }
+    else if (P.p === 'rok') from = today.slice(0, 5) + '01-01';
+    else if (P.p === 'vlastne') { from = P.from || today; to = P.to || today; if (to > today) to = today; if (from > to) from = to; }
+    return { from, to };
+  }
+  function setFinPeriod(p) {
+    S.finPeriod = p;
+    try { localStorage.setItem('adna-prehlad-trzby', JSON.stringify(p)); } catch {}
+    S.fin = null; render(); loadStats();
+  }
+  view.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-fper]');
+    if (!b) return;
+    const p = b.dataset.fper;
+    if (p === 'vlastne') { const r = finRange(); setFinPeriod({ p, from: S.finPeriod.from || r.from, to: S.finPeriod.to || r.to }); }
+    else setFinPeriod({ p });
+  });
+  view.addEventListener('change', (e) => {
+    if (!e.target.matches('input[data-fod], input[data-fdo]')) return;
+    const from = view.querySelector('input[data-fod]').value, to = view.querySelector('input[data-fdo]').value;
+    if (from && to) { e.target.blur(); setFinPeriod({ p: 'vlastne', from: from <= to ? from : to, to: from <= to ? to : from }); }
+  });
+  // rozbalené „Po dňoch“ sa pamätá aj pri živom prekresľovaní
+  view.addEventListener('click', (e) => { const sm = e.target.closest('details[data-fin-days] > summary'); if (sm) S.finDaysOpen = !sm.parentElement.open; });
+
+  /** Stĺpcový graf (SVG) – každý stĺpec rozdelený na kartu / hotovosť / QR; na mobile sa dá posúvať do strany. */
+  function finChart(items, labelFn) {
+    if (!items.length) return '';
+    const max = Math.max(...items.map((x) => x.total), 1);
+    const step = 40, W = Math.max(300, items.length * step), H = 200, top = 18, base = H - 28, bw = Math.min(26, step * 0.68);
+    const st = W / items.length;
+    const bars = items.map((x, i) => {
+      let y = base; const cx = i * st + st / 2;
+      const segs = PAY.map(([k, l, c]) => { const h = (x[k] / max) * (base - top); y -= h; return h > 0 ? `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw}" height="${h.toFixed(1)}" fill="${c}"><title>${esc(labelFn(x))} · ${l}: ${eur(x[k])}</title></rect>` : ''; }).join('');
+      const lbl = items.length <= 14 || i % Math.ceil(items.length / 14) === 0;
+      const v = x.total ? (x.total >= 10000 ? (x.total / 1000).toLocaleString('sk-SK', { maximumFractionDigits: 1 }) + ' k' : Math.round(x.total).toLocaleString('sk-SK')) : '';
+      return `${segs}${items.length <= 16 ? `<text x="${cx}" y="${(y - 5).toFixed(1)}" text-anchor="middle" class="fin-val">${v}</text>` : ''}
+        ${lbl ? `<text x="${cx}" y="${H - 9}" text-anchor="middle" class="fin-lbl">${esc(labelFn(x, true))}</text>` : ''}`;
+    }).join('');
+    return `<div class="fin-chart" role="img" aria-label="Graf tržieb"><svg viewBox="0 0 ${W} ${H}" style="min-width:${W}px">
+      <line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="#d9cfcf"/>${bars}</svg></div>
+      <div class="fin-legend">${PAY.map(([, l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}</div>`;
+  }
+  const payLine = (x) => `💳 ${eur(x.card)} · 💶 ${eur(x.cash)} · 📱 ${eur(x.qr)}`;
+
   function renderFinance(st) {
-    if (!S.user || S.user.role !== 'admin' || !S.finToday) return '';
-    const t = S.finToday, m = S.finMonth;
-    const rooms = t.days.length ? t.days[0].rooms : [];
-    const ended = st.revenueDone || {}, intake = st.intakeEnded || {};
-    const active = (st.rooms || []).filter((r) => ended[r.id] || (r.active !== false && !(st.roomsClosed || []).includes(r.id) && ((st.doctors || {})[r.id] || intake[r.id])));
-    const status = active.map((r) => { const x = rooms.find((y) => y.roomId === r.id);
-      return `<tr><td>${esc(r.name)}${x && x.closedBy ? `<div class="hint">uzávierka: ${esc(x.closedBy)}</div>` : ''}</td><td class="num">${x ? `<b>${eur(x.total)}</b>` : intake[r.id] ? '<span class="hint">prijímanie ukončené</span>' : '<span class="hint">ešte pracuje</span>'}</td>
-        <td class="num">${x ? eur(x.card) : ''}</td><td class="num">${x ? eur(x.cash) : ''}</td><td class="num">${x ? eur(x.qr) : ''}</td></tr>`; }).join('');
-    return `<section class="card" id="financie"><h2>Financie</h2>
-      <div class="kpis">
-        <div class="kpi"><b>${eur(t.total.total)}</b><span>tržba dnes · všetky pokladne</span><small>${rooms.length} z ${Math.max(active.length, rooms.length)} uzavretých</small></div>
-        ${m ? `<div class="kpi"><b>${eur(m.total.total)}</b><span>tento mesiac</span><small>priemer ${eur(m.avgPerDay)} / deň</small></div>` : ''}
-        <div class="kpi"><b>${eur(t.total.card)}</b><span>💳 karta dnes</span></div>
-        <div class="kpi"><b>${eur(t.total.cash)}</b><span>💶 hotovosť dnes</span></div>
-        <div class="kpi"><b>${eur(t.total.qr)}</b><span>📱 QR kód dnes</span></div>
-      </div>
-      ${status ? `<div class="scroll"><table class="tbl"><thead><tr><th>Pokladňa</th><th class="num">Spolu</th><th class="num">Karta</th><th class="num">Hotov.</th><th class="num">QR</th></tr></thead><tbody>${status}</tbody></table></div>` : ''}
-      <p class="hint">Tržbu zapisuje sestra pri „Ukončiť deň“. Podrobné štatistiky a grafy: Sestra → Tržby.</p></section>`;
+    if (!S.user || S.user.role !== 'admin') return '';
+    const P = S.finPeriod || { p: 'mesiac' }, { from, to } = finRange(), today = isoDay(new Date());
+    // dnes – stav pokladní (ktorá už urobila uzávierku, ktorá ešte pracuje)
+    let todayBox = '';
+    if (S.finToday) {
+      const t = S.finToday, rooms = t.days.length ? t.days[0].rooms : [];
+      const ended = st.revenueDone || {}, intake = st.intakeEnded || {};
+      const active = (st.rooms || []).filter((r) => ended[r.id] || rooms.some((y) => y.roomId === r.id) || (r.active !== false && !(st.roomsClosed || []).includes(r.id) && ((st.doctors || {})[r.id] || intake[r.id])));
+      const rows = active.map((r) => { const x = rooms.find((y) => y.roomId === r.id);
+        const sh = x && x.shifts && x.shifts.length > 1 ? `<div class="hint">${x.shifts.map((y) => `${y.shiftNo}. smena ${eur(y.total)}${y.closedBy ? ` (${esc(y.closedBy)})` : ''}`).join(' · ')}</div>` : '';
+        return `<tr><td><b>${esc(r.name)}</b>${x ? `<div class="hint fin-pay">${payLine(x)}</div>` : ''}${x && x.closedBy ? `<div class="hint">uzávierka: ${esc(x.closedBy)}${x.dayClosed === false ? ' · deň ešte beží' : ''}</div>` : ''}${sh}</td>
+          <td class="num">${x ? `<b>${eur(x.total)}</b>` : intake[r.id] ? '<span class="hint">prijímanie ukončené</span>' : '<span class="hint">ešte pracuje</span>'}</td></tr>`; }).join('');
+      todayBox = `<div class="fin-today">
+        <div class="fin-today-head"><h3>Dnes</h3><b>${eur(t.total.total)}</b><span class="hint">${rooms.length} z ${Math.max(active.length, rooms.length)} pokladní uzavretých</span></div>
+        ${rows ? `<div class="scroll"><table class="tbl"><tbody>${rows}</tbody></table></div>` : '<p class="hint">Dnes zatiaľ žiadna pokladňa neordinuje.</p>'}</div>`;
+    }
+    const chips = FIN_PERIODS.map(([k, l]) => `<button type="button" class="chip${P.p === k ? ' chip-on' : ''}" data-fper="${k}" aria-pressed="${P.p === k}">${l}</button>`).join('');
+    const custom = P.p === 'vlastne' ? `<div class="range"><label>Od <input type="date" data-fod max="${today}" value="${esc(from)}"></label>
+      <label>Do <input type="date" data-fdo max="${today}" value="${esc(to)}"></label></div>` : '';
+    const r = S.fin && S.fin.from === from && S.fin.to === to ? S.fin : null;
+    let body;
+    if (S.finErr) body = err('Tržby sa nepodarilo načítať: ' + S.finErr);
+    else if (!r) body = '<p class="hint">Načítavam…</p>';
+    else {
+      const t = r.total, share = (k) => (t.total ? Math.round((t[k] / t.total) * 100) + ' %' : '–');
+      const span = (Date.parse(r.to) - Date.parse(r.from)) / 86400000;
+      const dayLbl = (x, short) => { const [, m, d] = x.day.split('-'); return short ? `${+d}.${+m}.` : fmtDay(x.day); };
+      const monLbl = (x, short) => short ? `${MES[Number(x.key.slice(5, 7)) - 1].slice(0, 3)} ${x.key.slice(2, 4)}` : `${MES[Number(x.key.slice(5, 7)) - 1]} ${x.key.slice(0, 4)}`;
+      const weekLbl = (x) => { const a = new Date(x.key + 'T12:00:00Z'), b = new Date(a.getTime() + 6 * 86400000); return `${a.getUTCDate()}. ${a.getUTCMonth() + 1}. – ${b.getUTCDate()}. ${b.getUTCMonth() + 1}.`; };
+      const chart = span > 62 ? finChart(r.months, monLbl) : finChart([...r.days].reverse(), dayLbl);
+      const sumRows = (list, lbl) => list.map((x) => `<tr><td>${esc(lbl(x))}<div class="hint fin-pay">${payLine(x)}</div></td><td class="num"><b>${eur(x.total)}</b></td></tr>`).join('');
+      const missing = r.missing.filter((m) => !m.today);
+      const dayRows = r.days.map((d) => `<tr class="fin-day"><td><b>${esc(fmtDay(d.day))}</b></td><td class="num"><b>${eur(d.total)}</b></td></tr>
+        ${d.rooms.map((x) => `<tr class="fin-room"><td>${esc(x.roomName)}<div class="hint fin-pay">${payLine(x)}</div><div class="hint">uzávierka: ${esc(x.closedBy || '–')}${x.doctor ? ` · ${esc(x.doctor)}` : ''}${x.dayClosed === false ? ' · <b>deň ešte beží</b>' : ''}${x.note ? ` · ${esc(x.note)}` : ''}</div>
+          ${x.shifts && x.shifts.length > 1 ? `<div class="hint">${x.shifts.map((y) => `${y.shiftNo}. smena: <b>${eur(y.total)}</b>${y.closedBy ? ` – ${esc(y.closedBy)}` : ''}`).join('<br>')}</div>` : ''}</td>
+          <td class="num">${eur(x.total)}</td></tr>`).join('')}`).join('');
+      body = `<p class="hint">${from === to ? esc(fmtDay(from)) : `${esc(fmtDay(from))} – ${esc(fmtDay(to))}`}</p>
+        ${missing.length ? `<div class="banner warn" role="alert">⚠ Chýba zápis tržby: ${missing.map((m) => `${esc(fmtDay(m.day))} – ${esc(m.roomName)}`).join(' · ')}</div>` : ''}
+        <div class="kpis fin-kpis">
+          <div class="kpi fin-main"><b>${eur(t.total)}</b><span>spolu všetky pokladne</span><small>${r.daysWithRevenue} ${r.daysWithRevenue === 1 ? 'deň' : r.daysWithRevenue >= 2 && r.daysWithRevenue <= 4 ? 'dni' : 'dní'} s tržbou</small></div>
+          <div class="kpi kpi-soft"><b>${eur(r.avgPerDay)}</b><span>priemer na deň</span></div>
+          ${PAY.map(([k, l]) => `<div class="kpi kpi-soft"><b>${eur(t[k])}</b><span>${l}</span><small>${share(k)}</small></div>`).join('')}
+        </div>
+        ${t.total ? `<div class="fin-split" aria-label="Podiel spôsobov platby">${PAY.map(([k, l, c]) => t[k] ? `<i style="width:${(t[k] / t.total) * 100}%;background:${c}" title="${l}: ${eur(t[k])}"></i>` : '').join('')}</div>` : ''}
+        ${chart || '<p class="hint">V tomto období nie je zapísaná žiadna tržba.</p>'}
+        ${r.rooms.length ? `<h3 class="fin-h">Po pokladniach</h3><div class="scroll"><table class="tbl"><tbody>${sumRows(r.rooms, (x) => x.roomName)}
+          <tr class="fin-sum"><td><b>Spolu</b></td><td class="num"><b>${eur(t.total)}</b></td></tr></tbody></table></div>` : ''}
+        ${r.months.length > 1 ? `<h3 class="fin-h">Po mesiacoch</h3><div class="scroll"><table class="tbl"><tbody>${sumRows([...r.months].reverse(), monLbl)}</tbody></table></div>` : ''}
+        ${r.weeks.length > 1 ? `<h3 class="fin-h">Po týždňoch</h3><div class="scroll"><table class="tbl"><tbody>${sumRows([...r.weeks].reverse(), weekLbl)}</tbody></table></div>` : ''}
+        ${r.days.length ? `<details class="fin-days" data-fin-days ${S.finDaysOpen ?? r.days.length <= 7 ? 'open' : ''}><summary>Po dňoch – kto robil uzávierku, smeny (${r.days.length})</summary>
+          <div class="scroll"><table class="tbl"><tbody>${dayRows}</tbody></table></div></details>` : ''}`;
+    }
+    return `<section class="card" id="financie"><h2>💶 Tržby</h2>${todayBox}
+      <h3 class="fin-h">Štatistiky tržieb</h3>
+      <div class="chips" role="group" aria-label="Obdobie tržieb">${chips}</div>${custom}${body}
+      <p class="hint">Tržbu zapisuje sestra pri „Ukončiť smenu“ / „Ukončiť deň“. Opraviť alebo doplniť ju vie správca v Sestre → Tržby.</p></section>`;
   }
 
   // ---------- 2026-12-01 (Pali): kto je práve prihlásený na ambulancii (sestry aj lekári) ----------
