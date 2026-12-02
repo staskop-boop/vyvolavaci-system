@@ -328,6 +328,7 @@
     document.getElementById('tab-admin').hidden = S.user.role !== 'admin';
     document.getElementById('tab-stats').hidden = S.user.role !== 'admin';
     document.getElementById('tab-agents').hidden = S.user.role !== 'admin';
+    document.getElementById('tab-revenue').hidden = S.user.role !== 'admin';
     const isDoc = !!S.user.doctorName;
     document.body.classList.toggle('is-doctor', isDoc);
     document.querySelector('.brand-title').textContent = isDoc ? 'Lekár' : 'Sestra';
@@ -348,6 +349,7 @@
           reportRoom();
           if (S.view === 'queue') renderQueue();
           else if (first) go(S.view);
+          else if (S.view === 'revenue') revenueSoon();
           else liveStatsSoon();
         }
       },
@@ -368,6 +370,7 @@
     if (view === 'admin') renderAdmin();
     if (view === 'stats') renderStats();
     if (view === 'agents') renderAgents();
+    if (view === 'revenue') renderRevenue();
     if (view === 'me') renderMe();
     if (view === 'today') renderToday();
   }
@@ -520,9 +523,19 @@
       alerts.push(`<div class="alert alert-warn" role="alert"><div class="grow"><b>Pacient ${esc(a.code)}${a.room ? ` (${esc(a.room)})` : ''} bol o ${esc(fmtTime(a.at))} ukončený automaticky</b> –
         ${esc(a.note || 'zabudnuté ukončenie')}${a.who ? `: <b>${esc(a.who)}</b>` : ''} (bez ďalšieho kroku od ${esc(fmtTime(a.since))}). Ráta sa to do štatistiky „Zabudnuté ukončenie“.</div></div>`);
     }
-    if (st.dayEnd) alerts.push(`<div class="alert alert-info day-end" role="status"><div class="grow"><b>🏁 Deň je ukončený (od ${esc(fmtTime(st.dayEnd.at))}).</b>
+    // 2026-12-02 (Pali): každá ambulancia ukončuje sama – 1) prijímanie pacientov, 2) deň so zápisom tržby
+    const intakeHere = (st.intakeEnded || {})[S.roomId], revHere = (st.revenueDone || {})[S.roomId];
+    const anyRoomEnded = Object.keys(st.intakeEnded || {}).length > 0;
+    if (revHere) alerts.push(`<div class="alert alert-info day-end" role="status"><div class="grow"><b>✅ ${esc(roomName(S.roomId))}: deň je ukončený, tržba zapísaná o ${esc(fmtTime(revHere.updatedAt || revHere.at))}.</b>
+      ${st.dayEnd ? 'Tablet už nevydáva poradové čísla.' : 'Ostatné ambulancie ešte prijímajú pacientov.'}</div>
+      ${nurse ? `<button class="btn btn-sm needs-online" data-act="revenue" ${dis}>Opraviť tržbu</button>` : ''}</div>`);
+    else if (intakeHere) alerts.push(`<div class="alert alert-info day-end" role="status"><div class="grow"><b>🏁 ${esc(roomName(S.roomId))}: prijímanie pacientov je ukončené (od ${esc(fmtTime(intakeHere.at))}).</b>
+      Čakajúcich ešte môžete vyvolať. ${st.dayEnd ? 'Tablet už nevydáva poradové čísla.' : 'Tablet vydáva čísla, kým prijíma iná ambulancia.'} Na úplnom konci stlačte <b>Ukončiť deň</b> a zapíšte tržbu.</div>
+      ${nurse ? `<button class="btn btn-sm needs-online" data-act="day-reopen" ${dis}>Obnoviť príjem</button>
+        <button class="btn btn-sm btn-primary needs-online" data-act="revenue" ${dis}>💶 Ukončiť deň</button>` : ''}</div>`);
+    else if (st.dayEnd) alerts.push(`<div class="alert alert-info day-end" role="status"><div class="grow"><b>🏁 Príjem pacientov je ukončený (od ${esc(fmtTime(st.dayEnd.at))}).</b>
       Tablet už nevydáva poradové čísla a obrazovka v čakárni oznamuje, že dnes už nových pacientov neprijímame. Čakajúcich ešte môžete vyvolať.</div>
-      ${nurse ? `<button class="btn btn-sm needs-online" data-act="day-reopen" ${dis}>Obnoviť príjem</button>` : ''}</div>`);
+      ${nurse && !anyRoomEnded ? `<button class="btn btn-sm needs-online" data-act="day-reopen-all" ${dis}>Obnoviť príjem</button>` : ''}</div>`);
     if (closedHere) alerts.push(`<div class="alert alert-info" role="status"><div class="grow"><b>${esc(roomName(S.roomId))}: dnes tu neordinuje nikto.</b>
       Ambulancia sa nezobrazuje na obrazovke v čakárni ani vo výbere ambulancie. Keď v nej niekto začne ordinovať, zadajte lekára alebo vyvolajte pacienta.</div>
       ${nurse ? `<button class="btn btn-sm needs-online" data-act="room-reopen" ${dis}>Ambulancia ordinuje</button>` : ''}</div>`);
@@ -663,7 +676,11 @@
           ${S.user.doctorName ? '' : `<button class="btn needs-online ${nurseNow || S.user.nurseName || closedHere ? '' : 'need'}" id="btn-nurse" ${dis} title="Sestra, ktorej meno a fotka sa ukáže na TV pri prvom vyvolaní pacienta">${S.user.nurseName || nurseNow ? '🩺 ' + esc(S.user.nurseName || nurseNow) : closedHere ? 'Sestra –' : '⚠ Zadať sestru'}</button>`}
           <button class="btn needs-online ${delay ? 'on' : ''}" id="btn-delay" ${dis} title="Oznam do čakárne, že pracovisko mešká (napr. predĺžený výkon)">${delay ? `Meškanie ${fmtMin(delay.minutes)}` : 'Hlásiť meškanie'}</button>
           <button class="btn needs-online ${st.announcement ? 'on' : ''}" id="btn-announce" ${dis} title="Mimoriadny oznam na obrazovke v čakárni">📢 ${st.announcement ? 'Oznam je zapnutý' : 'Mimoriadny oznam'}</button>
-          ${nurse ? `<button class="btn needs-online ${st.dayEnd ? 'on' : ''}" id="btn-day-end" ${dis} title="Dnes už nových pacientov neprijímame – tablet prestane vydávať čísla, TV ukáže oznam">🏁 ${st.dayEnd ? 'Deň je ukončený' : 'Ukončiť deň'}</button>` : ''}
+          ${nurse && S.roomId ? (revHere
+            ? `<button class="btn needs-online on" id="btn-day-end" data-step="fix" ${dis} title="Deň je ukončený – tržbu môžete ešte opraviť">✅ Deň ukončený</button>`
+            : intakeHere
+              ? `<button class="btn btn-primary needs-online" id="btn-day-end" data-step="revenue" ${dis} title="Úplný koniec dňa – povinne zapíšete tržbu (karta, hotovosť, QR kód)">💶 Ukončiť deň</button>`
+              : `<button class="btn needs-online" id="btn-day-end" data-step="intake" ${dis} title="Posledný pacient – táto ambulancia už neprijíma nových pacientov. Deň ukončíte až potom so zápisom tržby.">🏁 Ukončiť prijímanie</button>`) : ''}
         </div>
         <div class="rb-pick">
           <label class="lbl" for="room">Zmeniť pracovisko</label>
@@ -724,7 +741,7 @@
     document.getElementById('btn-doctor').onclick = isDoc ? () => toast('Vaše meno sa na TV nastaví samo pri prvom vyvolaní.', 'ok') : () => askDoctor(false);
     // povinný údaj na začiatku dňa: bez lekára sa okno nedá zavrieť (lekárske konto sa nastaví samo)
     const de = document.getElementById('btn-day-end');
-    if (de) de.onclick = () => (st.dayEnd ? reopenDay() : endDay());
+    if (de) de.onclick = () => (de.dataset.step === 'intake' ? endDay() : revenueDialog());
     if (!isDoc && (!doctor || !nurseNow) && !closedHere && !off && S.roomId && !S.doctorAsked && !document.getElementById('modal-root').children.length && !S.askingDoctor) askDoctor(true);
     document.querySelectorAll('[data-pohlad]').forEach((b) => { b.onclick = () => { lsSet(LS_POHLAD + S.user.username, b.dataset.pohlad); renderQueue(); }; });
     document.getElementById('show-all').onchange = (e) => { lsSet(LS_ALL, e.target.checked ? '1' : null); renderQueue(); };
@@ -800,6 +817,8 @@
       case 'delay-clear': return act(() => api(`/api/staff/rooms/${S.roomId}/delay`, { body: { minutes: null } }), 'Oznam o meškaní bol zrušený.');
       case 'open-history': S.historyDay = b.dataset.day; return go('history');
       case 'day-reopen': return reopenDay();
+      case 'day-reopen-all': return reopenDay(true);
+      case 'revenue': return revenueDialog();
       case 'room-reopen': return act(() => api(`/api/staff/rooms/${S.roomId}/closed`, { body: { closed: false } }), `${roomName(S.roomId)} dnes opäť ordinuje.`);
     }
   });
@@ -853,23 +872,97 @@
   });
 
   /** 2026-11-17 (Pali): „Ukončiť deň“ – dnes už nových pacientov neprijímame (tablet nevydáva čísla, TV ukáže oznam). */
+  // 2026-12-02 (Pali): krok 1 – „Ukončiť prijímanie pacientov“ len pre túto ambulanciu
   async function endDay() {
     const w = S.staff.counts.waiting;
-    const text = `Tablet prestane vydávať poradové čísla a obrazovka v čakárni oznámi, že dnes už nových pacientov neprijímame.
-      ${w ? `Čakajúcich pacientov (${w}) môžete ešte normálne vyvolať.` : 'Nikto nečaká – TV ukáže „Dnes už neordinujeme“.'} Príjem sa dá kedykoľvek obnoviť, zajtra sa začne sám.`;
+    const others = (S.staff.rooms || []).filter((r) => r.active !== false && r.id !== S.roomId && !(S.staff.roomsClosed || []).includes(r.id)
+      && (S.staff.doctors || {})[r.id] && !(S.staff.intakeEnded || {})[r.id]);
+    const text = `${roomName(S.roomId)} už nebude prijímať nových pacientov. ${others.length
+      ? `Tablet vydáva čísla ďalej, kým prijíma ${others.map((r) => r.name).join(', ')}.`
+      : 'Je to posledná ambulancia – tablet prestane vydávať poradové čísla a obrazovka v čakárni oznámi, že dnes už nových pacientov neprijímame.'}
+      ${w ? `Čakajúcich pacientov (${w}) môžete ešte normálne vyvolať.` : ''} Na úplnom konci potom stlačte „Ukončiť deň“ a zapíšte tržbu. Príjem sa dá dovtedy obnoviť.`;
     // 2026-11-27 (Pali): keď pri ukončení dňa visí neukončený pacient, upozorniť na to
     const STAGE_TXT = { nurse: 'u sestry', doctor: 'u lekára', final: 'na ukončení u sestry' };
     const open = S.staff.tickets.filter((t) => t.status === 'called');
     const ok = open.length
-      ? await modal({ title: 'Ukončiť deň?', okText: 'Aj tak ukončiť deň', okClass: 'btn-primary', body: `
+      ? await modal({ title: 'Ukončiť prijímanie pacientov?', okText: 'Aj tak ukončiť prijímanie', okClass: 'btn-primary', body: `
         <div class="alert alert-warn day-end-open" role="alert"><div class="grow"><b>Neukončení pacienti (${open.length}):</b>
           <ul>${open.map((t) => `<li><b>${esc(t.code)}</b> – ${esc(roomName(t.roomId) || '')} ${esc(STAGE_TXT[t.stage || 'nurse'] || '')} od ${esc(fmtTime(t.stage === 'final' && t.finalAt ? t.finalAt : t.calledAt))}</li>`).join('')}</ul>
           Ukončite ich tlačidlom <b>Ukončený</b>. Inak ich server po 2 hodinách ukončí sám a zaráta sa to ako zabudnuté ukončenie.</div></div>
         <p>${esc(text)}</p>` })
-      : await confirmDialog('Ukončiť deň?', text, 'Ukončiť deň');
+      : await confirmDialog('Ukončiť prijímanie pacientov?', text, 'Ukončiť prijímanie');
     if (!ok) return;
-    const r = await act(() => api('/api/staff/day-end', { body: { ended: true } }), 'Deň je ukončený – nové čísla sa už nevydávajú.');
-    if (r) celebrate();
+    await act(() => api('/api/staff/day-end', { body: { ended: true, roomId: S.roomId } }), `${roomName(S.roomId)}: prijímanie pacientov je ukončené.`);
+  }
+
+  /**
+   * 2026-12-02 (Pali): krok 2 – „Ukončiť deň“ s povinným zápisom tržby: celková suma a rozdelenie na platobnú kartu,
+   * hotovosť a QR kód (súčet musí sedieť). Každá ambulancia (pokladňa) zvlášť; tržbu možno v ten deň ešte opraviť.
+   */
+  const euro = (v) => { const t = String(v == null ? '' : v).replace(/[\s\u00a0€]/g, '').replace(',', '.'); if (t === '') return 0; return /^\d{1,7}(\.\d{1,2})?$/.test(t) ? Math.round(Number(t) * 100) : NaN; };
+  const fmtEur = (c) => (c / 100).toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  async function revenueDialog() {
+    const roomId = S.roomId;
+    if (!roomId) return toast('Najprv vyberte pracovisko.', 'error');
+    let prev = null;
+    try { prev = (await api(`/api/staff/rooms/${roomId}/revenue`)).revenue; } catch (e) { return handleError(e); }
+    const open = S.staff.tickets.filter((t) => t.status === 'called' && t.roomId === roomId);
+    const waitingN = S.staff.tickets.filter((t) => t.status === 'waiting' && (t.homeRoomId === roomId)).length;
+    const v = (k) => (prev ? String(prev[k]).replace('.', ',') : '');
+    // 2026-12-02 (Pali): kto uzávierku robí – potvrdiť prihlásenú sestru, alebo meno zmeniť
+    const who0 = (prev && prev.closedBy) || S.user.nurseName || ((S.staff.nurses || {})[roomId]) || '';
+    const whoBlock = `<div class="rev-who"><div class="lbl">Uzávierku robí</div>
+      ${who0 ? `<div class="rev-who-q" id="rev-who-q"><b id="rev-who-name">${esc(who0)}</b> – ste to vy?
+        <span class="rev-who-btns"><button type="button" class="btn btn-sm on" id="rev-who-yes" aria-pressed="true">✓ Áno, som to ja</button>
+        <button type="button" class="btn btn-sm" id="rev-who-no">Nie, zmeniť meno</button></span></div>` : ''}
+      <div class="field" id="rev-who-f" ${who0 ? 'hidden' : ''}><label for="rev-who">Vaše meno (kto robí uzávierku)</label>
+        <input id="rev-who" maxlength="80" autocomplete="off" value="${esc(who0)}" placeholder="Meno a priezvisko"></div></div>`;
+    const fld = (id, label, val, extra = '') => `<div class="field rev-f"><label for="${id}">${label}</label>
+      <div class="rev-in"><input id="${id}" inputmode="decimal" autocomplete="off" value="${esc(val)}" placeholder="0,00" ${extra}><span>€</span></div></div>`;
+    const res = await modal({
+      title: prev ? `Opraviť tržbu – ${roomName(roomId)}` : `Ukončiť deň – ${roomName(roomId)}`,
+      okText: prev ? 'Uložiť opravu' : 'Zapísať tržbu a ukončiť deň', okClass: 'btn-primary',
+      body: `${open.length ? `<div class="alert alert-warn" role="alert"><div class="grow"><b>Neukončení pacienti (${open.length}):</b> ${open.map((t) => esc(t.code)).join(', ')}. Ukončite ich tlačidlom <b>Ukončený</b>.</div></div>` : ''}
+        ${!prev && waitingN ? `<div class="alert alert-warn" role="alert"><div class="grow"><b>V rade ešte čaká ${waitingN} ${waitingN === 1 ? 'pacient' : 'pacientov'} tejto ambulancie.</b></div></div>` : ''}
+        <p>${prev ? 'Opravte sumy a uložte. Zmena sa zaznamená.' : 'Zapíšte dnešnú tržbu tejto pokladne. Bez zápisu sa deň ukončiť nedá.'}</p>
+        <div class="rev-grid">
+          ${fld('rev-total', '<b>Celková tržba</b>', v('total'), 'class="rev-total"')}
+          ${fld('rev-card', '💳 Platobná karta', v('card'))}
+          ${fld('rev-cash', '💶 Hotovosť', v('cash'))}
+          ${fld('rev-qr', '📱 QR kód', v('qr'))}
+        </div>
+        <div id="rev-check" class="rev-check" role="status" aria-live="polite"></div>
+        ${whoBlock}
+        <div class="field"><label for="rev-note">Poznámka (nepovinná)</label><input id="rev-note" maxlength="300" value="${esc(prev ? prev.note : '')}" placeholder="napr. vrátenie platby, storno"></div>`,
+      onOpen: (root) => {
+        const upd = () => {
+          const [t, c, h, q] = ['total', 'card', 'cash', 'qr'].map((k) => euro(root.querySelector('#rev-' + k).value));
+          const el = root.querySelector('#rev-check');
+          if ([t, c, h, q].some(Number.isNaN)) { el.className = 'rev-check bad'; el.textContent = '⚠ Sumu zadajte číslom, napr. 1250 alebo 1250,50.'; return; }
+          const sum = c + h + q;
+          if (root.querySelector('#rev-total').value.trim() === '') { el.className = 'rev-check'; el.textContent = `Karta + hotovosť + QR = ${fmtEur(sum)}`; return; }
+          el.className = 'rev-check ' + (sum === t ? 'ok' : 'bad');
+          el.textContent = sum === t ? `✓ Súčet sedí: ${fmtEur(t)}` : `⚠ Rozdelenie nesedí: karta + hotovosť + QR = ${fmtEur(sum)}, celková tržba ${fmtEur(t)} (rozdiel ${fmtEur(Math.abs(t - sum))}).`;
+        };
+        root.querySelectorAll('.rev-grid input').forEach((i) => i.addEventListener('input', () => { upd(); root.querySelector('#m-err').textContent = ''; }));
+        const no = root.querySelector('#rev-who-no');
+        if (no) no.onclick = () => { root.querySelector('#rev-who-q').hidden = true; root.querySelector('#rev-who-f').hidden = false;
+          const i = root.querySelector('#rev-who'); i.value = ''; i.focus(); };
+        upd();
+      },
+      onOk: async (root) => {
+        const g = (k) => root.querySelector('#rev-' + k).value.trim();
+        if (g('total') === '') throw new Error('Zadajte celkovú tržbu (aj 0, keď sa dnes nič neinkasovalo).');
+        const [t, c, h, q] = ['total', 'card', 'cash', 'qr'].map((k) => euro(g(k)));
+        if ([t, c, h, q].some(Number.isNaN)) throw new Error('Sumu zadajte číslom, napr. 1250 alebo 1250,50.');
+        if (c + h + q !== t) throw new Error(`Rozdelenie nesedí: karta + hotovosť + QR = ${fmtEur(c + h + q)}, celková tržba je ${fmtEur(t)}.`);
+        if (!g('who')) throw new Error('Zadajte meno, kto robí uzávierku.');
+        return api(`/api/staff/rooms/${roomId}/revenue`, { body: { total: g('total'), card: g('card'), cash: g('cash'), qr: g('qr'), note: g('note'), closedBy: g('who') } });
+      },
+    });
+    if (!res) return;
+    toast(prev ? 'Oprava tržby je uložená.' : `${roomName(roomId)}: deň je ukončený, tržba ${fmtEur(Math.round(res.revenue.total * 100))} zapísaná.`, 'ok');
+    if (!prev) celebrate();
   }
 
   /**
@@ -957,9 +1050,9 @@
     raf = requestAnimationFrame(frame);
     return () => { alive = false; cancelAnimationFrame(raf); window.removeEventListener('resize', size); };
   }
-  async function reopenDay() {
-    const ok = await confirmDialog('Obnoviť príjem pacientov?', 'Tablet znova začne vydávať poradové čísla a oznam o ukončení dňa z obrazovky zmizne.', 'Obnoviť príjem');
-    if (ok) act(() => api('/api/staff/day-end', { body: { ended: false } }), 'Príjem pacientov je opäť otvorený.');
+  async function reopenDay(all) {
+    const ok = await confirmDialog('Obnoviť príjem pacientov?', `${all ? '' : roomName(S.roomId) + ' znova prijíma pacientov. '}Tablet znova začne vydávať poradové čísla a oznam o ukončení dňa z obrazovky zmizne.`, 'Obnoviť príjem');
+    if (ok) act(() => api('/api/staff/day-end', { body: all ? { ended: false } : { ended: false, roomId: S.roomId } }), 'Príjem pacientov je opäť otvorený.');
   }
 
   // výber lekára kliknutím na meno v okne
@@ -1594,6 +1687,157 @@
       S.statsFrom = r.from; S.statsTo = r.to; renderStats();
     }; });
     await loadStats(false);
+  }
+
+  // ---------- 2026-12-02 (Pali): evidencia tržieb – všetky pokladne (ambulancie) spolu aj zvlášť, po dňoch, týždňoch, mesiacoch, graficky ----------
+  let revT = null;
+  function revenueSoon() { clearTimeout(revT); revT = setTimeout(() => { if (S.view === 'revenue') loadRevenue(true); }, 1500); }
+  const REV_RANGES = [['today', 'Dnes'], ['week', 'Tento týždeň'], ['month', 'Tento mesiac'], ['prevMonth', 'Minulý mesiac'], ['d30', '30 dní'], ['year', 'Tento rok']];
+  const revRange = (today, k) => {
+    const d = new Date(today + 'T12:00:00Z');
+    const iso = (x) => x.toISOString().slice(0, 10);
+    if (k === 'today') return { from: today, to: today };
+    if (k === 'week') { d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return { from: iso(d), to: today }; }
+    if (k === 'month') return { from: today.slice(0, 8) + '01', to: today };
+    if (k === 'prevMonth') { d.setUTCDate(0); return { from: iso(d).slice(0, 8) + '01', to: iso(d) }; }
+    if (k === 'd30') { d.setUTCDate(d.getUTCDate() - 29); return { from: iso(d), to: today }; }
+    return { from: today.slice(0, 4) + '-01-01', to: today };
+  };
+  const eur = (x) => (x == null ? '–' : Number(x).toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €');
+  const PAY = [['card', '💳 Karta', '#111111'], ['cash', '💶 Hotovosť', '#c8102e'], ['qr', '📱 QR kód', '#9a9a9a']];
+  async function renderRevenue() {
+    if (S.user.role !== 'admin') { $view.innerHTML = '<div class="center-msg">Tržby vidí len správca.</div>'; return; }
+    const today = (S.staff && S.staff.day) || isoDay(new Date());
+    if (!S.revFrom) { const r = revRange(today, 'month'); S.revFrom = r.from; S.revTo = r.to; }
+    const act = REV_RANGES.filter(([k]) => { const r = revRange(today, k); return r.from === S.revFrom && r.to === S.revTo; }).map(([k]) => k);
+    $view.innerHTML = `<div class="stack">
+      <section class="card stack"><div class="section-title"><h2>Tržby</h2><span class="hint">Vidí len správca · zapisujú sestry pri „Ukončiť deň“</span></div>
+        <form class="stats-filter" id="rev-form">
+          <div class="field"><label for="rv-from">Od</label><input type="date" id="rv-from" value="${esc(S.revFrom)}" max="${esc(today)}"></div>
+          <div class="field"><label for="rv-to">Do</label><input type="date" id="rv-to" value="${esc(S.revTo)}" max="${esc(today)}"></div>
+          <button class="btn btn-primary" type="submit">Zobraziť</button>
+          ${REV_RANGES.map(([k, l]) => `<button class="btn ${act.includes(k) ? 'btn-active' : ''}" type="button" data-rrange="${k}" aria-pressed="${act.includes(k)}">${l}</button>`).join('')}
+        </form>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn btn-sm" type="button" id="rv-add">+ Doplniť / opraviť tržbu</button>
+          <button class="btn btn-sm" type="button" id="rv-csv">⬇ Export CSV</button></div></section>
+      <div id="rev-out"><div class="center-msg">Načítavajú sa tržby…</div></div></div>`;
+    document.getElementById('rev-form').onsubmit = (e) => { e.preventDefault(); const a = val('rv-from'), b = val('rv-to'); if (a && b) { S.revFrom = a <= b ? a : b; S.revTo = a <= b ? b : a; } renderRevenue(); };
+    $view.querySelectorAll('[data-rrange]').forEach((b) => { b.onclick = () => { const r = revRange(today, b.dataset.rrange); S.revFrom = r.from; S.revTo = r.to; renderRevenue(); }; });
+    document.getElementById('rv-add').onclick = () => adminRevenueDialog(null);
+    document.getElementById('rv-csv').onclick = () => revenueCsv();
+    await loadRevenue(false);
+  }
+  /** Stĺpcový graf (SVG) – každý stĺpec rozdelený na kartu / hotovosť / QR. */
+  function revChart(items, labelFn) {
+    if (!items.length) return '';
+    const max = Math.max(...items.map((x) => x.total), 1);
+    const W = Math.max(320, items.length * 44), H = 190, top = 14, base = H - 30, bw = Math.min(26, (W / items.length) * 0.7);
+    const step = W / items.length;
+    const bars = items.map((x, i) => {
+      let y = base; const cx = i * step + step / 2;
+      const segs = PAY.map(([k, l, c]) => { const h = (x[k] / max) * (base - top); y -= h; return h > 0 ? `<rect x="${cx - bw / 2}" y="${y.toFixed(1)}" width="${bw}" height="${h.toFixed(1)}" fill="${c}"><title>${esc(labelFn(x))} · ${l}: ${eur(x[k])}</title></rect>` : ''; }).join('');
+      const showLbl = items.length <= 16 || i % Math.ceil(items.length / 16) === 0;
+      return `${segs}<text x="${cx}" y="${y - 4}" text-anchor="middle" class="rv-val">${items.length <= 12 && x.total ? Math.round(x.total).toLocaleString('sk-SK') : ''}</text>
+        ${showLbl ? `<text x="${cx}" y="${H - 10}" text-anchor="middle" class="rv-lbl">${esc(labelFn(x, true))}</text>` : ''}`;
+    }).join('');
+    return `<div class="rv-chart" role="img" aria-label="Graf tržieb"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+      <line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="#ccc"/>${bars}</svg></div>
+      <div class="rv-legend">${PAY.map(([k, l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}</div>`;
+  }
+  async function loadRevenue(silent) {
+    let r;
+    try { r = await api(`/api/admin/revenues?from=${encodeURIComponent(S.revFrom)}&to=${encodeURIComponent(S.revTo)}`); }
+    catch (e) { if (silent) return; const o = document.getElementById('rev-out'); if (o) o.innerHTML = `<div class="alert alert-danger"><div class="grow">⚠ ${esc(e.message)}</div></div>`; return; }
+    const out = document.getElementById('rev-out');
+    if (S.view !== 'revenue' || !out) return;
+    S.revData = r;
+    const t = r.total;
+    const share = (k) => (t.total ? Math.round((t[k] / t.total) * 100) + ' %' : '–');
+    const dayLbl = (x, short) => { const d = new Date(x.day + 'T12:00:00Z'); return short ? `${d.getUTCDate()}.${d.getUTCMonth() + 1}.` : fmtDay(x.day); };
+    const days = [...r.days].reverse();
+    const span = (Date.parse(r.to) - Date.parse(r.from)) / 86400000;
+    const MES = ['jan', 'feb', 'mar', 'apr', 'máj', 'jún', 'júl', 'aug', 'sep', 'okt', 'nov', 'dec'];
+    const chart = span > 62
+      ? revChart(r.months, (x) => `${MES[Number(x.key.slice(5, 7)) - 1]} ${x.key.slice(0, 4)}`)
+      : revChart(days, dayLbl);
+    const missing = r.missing.length ? `<div class="alert alert-warn" role="alert"><div class="grow"><b>Chýba zápis tržby (${r.missing.length}):</b>
+      ${r.missing.map((m) => `${esc(fmtDay(m.day))} – ${esc(m.roomName)}${m.today ? ' (dnes ešte neukončené)' : ''}`).join(' · ')}</div></div>` : '';
+    const roomRows = r.rooms.map((x) => `<tr><td><b>${esc(x.roomName)}</b></td><td class="num"><b>${eur(x.total)}</b></td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td><td class="num">${x.entries}</td></tr>`).join('');
+    const perRows = (list, lbl) => list.map((x) => `<tr><td>${esc(lbl(x))}</td><td class="num"><b>${eur(x.total)}</b></td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td><td class="num">${x.entries}</td></tr>`).join('');
+    const weekLbl = (x) => { const a = new Date(x.key + 'T12:00:00Z'); const b = new Date(a.getTime() + 6 * 86400000); return `${a.getUTCDate()}. ${a.getUTCMonth() + 1}. – ${b.getUTCDate()}. ${b.getUTCMonth() + 1}. ${b.getUTCFullYear()}`; };
+    const monthLbl = (x) => `${['január', 'február', 'marec', 'apríl', 'máj', 'jún', 'júl', 'august', 'september', 'október', 'november', 'december'][Number(x.key.slice(5, 7)) - 1]} ${x.key.slice(0, 4)}`;
+    const head = '<thead><tr><th></th><th class="num">Spolu</th><th class="num">Karta</th><th class="num">Hotovosť</th><th class="num">QR kód</th><th class="num" title="Počet zápisov (pokladňa × deň)">Zápisov</th></tr></thead>';
+    const dayRows = r.days.map((d) => `<tr class="rv-day"><td><b>${esc(fmtDay(d.day))}</b></td><td class="num"><b>${eur(d.total)}</b></td><td class="num">${eur(d.card)}</td><td class="num">${eur(d.cash)}</td><td class="num">${eur(d.qr)}</td><td></td><td></td></tr>
+      ${d.rooms.map((x) => `<tr class="rv-room"><td>${esc(x.roomName)}<div class="hint">uzávierka: <b>${esc(x.closedBy || '–')}</b> o ${esc(fmtTime(x.createdAt))}${x.updatedAt !== x.createdAt ? ` · opravené ${esc(fmtTime(x.updatedAt))} (${esc(x.updatedBy || '')})` : ''}${x.doctor ? ` · ${esc(x.doctor)}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}</div></td>
+        <td class="num">${eur(x.total)}</td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td>
+        <td><button class="btn btn-sm" type="button" data-rv-edit="${esc(x.day)}|${x.roomId}">Opraviť</button></td>
+        <td><button class="btn btn-sm" type="button" data-rv-log="${esc(x.day)}|${x.roomId}">Záznam</button></td></tr>`).join('')}`).join('');
+    out.innerHTML = `<div class="stack">${missing}
+      <section class="card"><div class="rv-kpis">
+        <div class="rv-kpi rv-main"><span>Spolu všetky pokladne</span><b>${eur(t.total)}</b><small>${esc(r.from === r.to ? fmtDay(r.from) : `${fmtDay(r.from)} – ${fmtDay(r.to)}`)}</small></div>
+        ${PAY.map(([k, l]) => `<div class="rv-kpi"><span>${l}</span><b>${eur(t[k])}</b><small>${share(k)}</small></div>`).join('')}
+        <div class="rv-kpi"><span>Priemer na deň</span><b>${eur(r.avgPerDay)}</b><small>${r.daysWithRevenue} ${r.daysWithRevenue === 1 ? 'deň' : 'dní'} s tržbou</small></div>
+      </div>
+      ${t.total ? `<div class="rv-split" aria-label="Podiel spôsobov platby">${PAY.map(([k, l, c]) => t[k] ? `<i style="width:${(t[k] / t.total) * 100}%;background:${c}" title="${l}: ${eur(t[k])}"></i>` : '').join('')}</div>` : ''}
+      ${chart || '<div class="empty">V tomto období zatiaľ nie je zapísaná žiadna tržba.</div>'}</section>
+      ${r.rooms.length ? `<section class="card"><div class="section-title"><h2>Po pokladniach (ambulanciách)</h2></div><div class="fin-wrap"><table>${head}<tbody>${roomRows}
+        <tr class="rv-sum"><td><b>Spolu</b></td><td class="num"><b>${eur(t.total)}</b></td><td class="num">${eur(t.card)}</td><td class="num">${eur(t.cash)}</td><td class="num">${eur(t.qr)}</td><td class="num">${t.entries}</td></tr></tbody></table></div></section>` : ''}
+      ${r.months.length > 1 || span > 31 ? `<section class="card"><div class="section-title"><h2>Po mesiacoch</h2></div><div class="fin-wrap"><table>${head}<tbody>${perRows([...r.months].reverse(), monthLbl)}</tbody></table></div></section>` : ''}
+      ${r.weeks.length > 1 ? `<section class="card"><div class="section-title"><h2>Po týždňoch</h2></div><div class="fin-wrap"><table>${head}<tbody>${perRows([...r.weeks].reverse(), weekLbl)}</tbody></table></div></section>` : ''}
+      ${r.days.length ? `<section class="card"><div class="section-title"><h2>Po dňoch</h2><span class="hint">kto robil uzávierku, opravy a poznámky</span></div><div class="fin-wrap"><table id="tbl-revenue">
+        <thead><tr><th></th><th class="num">Spolu</th><th class="num">Karta</th><th class="num">Hotovosť</th><th class="num">QR kód</th><th></th><th></th></tr></thead><tbody>${dayRows}</tbody></table></div></section>` : ''}</div>`;
+    out.querySelectorAll('[data-rv-edit]').forEach((b) => { b.onclick = () => { const [d, rid] = b.dataset.rvEdit.split('|'); adminRevenueDialog(r.days.flatMap((x) => x.rooms).find((x) => x.day === d && String(x.roomId) === rid)); }; });
+    out.querySelectorAll('[data-rv-log]').forEach((b) => { b.onclick = async () => {
+      const [d, rid] = b.dataset.rvLog.split('|');
+      try {
+        const lg = (await api(`/api/admin/revenues/${d}/${rid}/log`)).log;
+        const A = { zapis: 'Zápis', oprava: 'Oprava', zmazanie: 'Zmazanie' };
+        await modal({ title: 'Záznam zmien tržby', okText: 'Zavrieť', cancelText: 'Späť', body: `<div class="fin-wrap"><table><thead><tr><th>Kedy</th><th>Kto</th><th>Akcia</th><th class="num">Spolu</th><th class="num">Karta</th><th class="num">Hotov.</th><th class="num">QR</th></tr></thead><tbody>
+          ${lg.map((x) => `<tr><td>${esc(fmtTime(x.at))}</td><td>${esc(x.who || '')}${x.closedBy ? `<div class="hint">uzávierka: ${esc(x.closedBy)}</div>` : ''}</td><td>${esc(A[x.action] || x.action)}</td><td class="num">${eur(x.total)}</td><td class="num">${eur(x.card)}</td><td class="num">${eur(x.cash)}</td><td class="num">${eur(x.qr)}</td></tr>`).join('')}</tbody></table></div>` });
+      } catch (e) { handleError(e); }
+    }; });
+  }
+  /** Správca: doplnenie zabudnutej tržby spätne alebo oprava / zmazanie záznamu. */
+  async function adminRevenueDialog(rec) {
+    const today = (S.staff && S.staff.day) || isoDay(new Date());
+    const rooms = (S.staff && S.staff.rooms || []).filter((r) => r.active !== false);
+    const v = (k) => (rec ? String(rec[k]).replace('.', ',') : '');
+    const res = await modal({
+      title: rec ? `Opraviť tržbu – ${rec.roomName}, ${fmtDay(rec.day)}` : 'Doplniť / opraviť tržbu',
+      okText: 'Uložiť', okClass: 'btn-primary',
+      body: `${rec ? '' : `<div class="row" style="gap:10px"><div class="field"><label for="ar-day">Deň</label><input type="date" id="ar-day" value="${esc(today)}" max="${esc(today)}"></div>
+        <div class="field"><label for="ar-room">Pokladňa (ambulancia)</label><select id="ar-room">${rooms.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div></div>`}
+        <div class="rev-grid">
+          <div class="field rev-f"><label for="ar-total"><b>Celková tržba</b></label><div class="rev-in"><input id="ar-total" class="rev-total" inputmode="decimal" value="${esc(v('total'))}" placeholder="0,00"><span>€</span></div></div>
+          ${PAY.map(([k, l]) => `<div class="field rev-f"><label for="ar-${k}">${l}</label><div class="rev-in"><input id="ar-${k}" inputmode="decimal" value="${esc(v(k))}" placeholder="0,00"><span>€</span></div></div>`).join('')}
+        </div>
+        <div class="field"><label for="ar-who">Kto robil uzávierku</label><input id="ar-who" maxlength="80" value="${esc(rec ? rec.closedBy || '' : '')}"></div>
+        <div class="field"><label for="ar-note">Poznámka</label><input id="ar-note" maxlength="300" value="${esc(rec ? rec.note : '')}"></div>
+        ${rec ? '<p><button type="button" class="btn btn-sm btn-danger" id="ar-del">Zmazať tento záznam</button></p>' : ''}`,
+      onOpen: (root) => {
+        const del = root.querySelector('#ar-del');
+        if (del) del.onclick = async () => {
+          if (!del.dataset.sure) { del.dataset.sure = '1'; del.textContent = '⚠ Naozaj zmazať? Kliknite znova'; return; }
+          try { await api(`/api/admin/revenues/${rec.day}/${rec.roomId}`, { method: 'DELETE' }); root.querySelector('#m-cancel').click(); toast('Záznam tržby je zmazaný.', 'ok'); loadRevenue(true); } catch (e) { root.querySelector('#m-err').textContent = e.message; }
+        };
+      },
+      onOk: async (root) => {
+        const g = (k) => root.querySelector('#ar-' + k).value.trim();
+        const day = rec ? rec.day : g('day'), roomId = rec ? rec.roomId : g('room');
+        return api(`/api/admin/revenues/${day}/${roomId}`, { method: 'PUT', body: { total: g('total'), card: g('card'), cash: g('cash'), qr: g('qr'), note: g('note'), closedBy: g('who') } });
+      },
+    });
+    if (res) { toast('Tržba je uložená.', 'ok'); loadRevenue(true); }
+  }
+  function revenueCsv() {
+    const r = S.revData; if (!r) return;
+    const n = (x) => String(x).replace('.', ',');
+    const lines = [['Deň', 'Pokladňa (ambulancia)', 'Spolu €', 'Karta €', 'Hotovosť €', 'QR kód €', 'Uzávierku robil', 'Lekár', 'Poznámka'].join(';')];
+    for (const d of [...r.days].reverse()) for (const x of d.rooms)
+      lines.push([x.day, x.roomName, n(x.total), n(x.card), n(x.cash), n(x.qr), x.closedBy || '', x.doctor || '', (x.note || '').replace(/[;\n]/g, ' ')].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'));
+    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `trzby-${r.from}-${r.to}.csv`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   /** 2026-11-23 (Pali): priebežné štatistiky – keď obdobie siaha po dnešok, tabuľka sa obnovuje sama (pri každej zmene a raz za minútu). */
