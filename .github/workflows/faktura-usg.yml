@@ -1,0 +1,41 @@
+# Jednorazovo (2. 12. 2026, Pali): dnešná faktúra 1400 € na pokladni USG. Zapíše sa ako uzavretá smena
+# (deň USG beží ďalej, sestra pri „Ukončiť deň“ zapíše už len zvyšok). Už ukončený deň ani existujúce zápisy sa nemenia.
+# Repozitár je verejný – do logu nejdú žiadne ďalšie sumy.
+name: Faktúra USG (jednorazovo)
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/faktura-usg.yml']
+concurrency: { group: faktura-usg, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  zapis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      U: https://vyvolavaci.adna.sk
+      HESLO: ${{ secrets.ADNA_NOVE_HESLO }}
+    steps:
+      - name: Zápis faktúry
+        run: |
+          set -e
+          [ -n "$HESLO" ] || { echo "::error::⚠ Chýba tajomstvo ADNA_NOVE_HESLO."; exit 1; }
+          jq -cn --arg p "$HESLO" '{username:"admin", password:$p, deviceLabel:"Faktúra USG (GitHub)"}' \
+            | curl -fsS -m 30 -c c.txt -H 'Content-Type: application/json' -d @- "$U/api/auth/login" -o /dev/null
+          trap 'curl -s -m 20 -b c.txt -X POST -H "Content-Type: application/json" -d "{}" "$U/api/auth/logout" -o /dev/null; rm -f c.txt' EXIT
+          ST=$(curl -fsS -m 30 -b c.txt "$U/api/staff/state")
+          DAY=$(echo "$ST" | jq -r .day)
+          [ "$DAY" = "2026-12-02" ] || { echo "::error::⚠ Na serveri je deň $DAY, nie 2. 12. – nič nezapisujem."; exit 1; }
+          ID=$(echo "$ST" | jq -r '[.rooms[] | select(.name | test("USG"; "i"))] | if length == 1 then .[0].id else "x" end')
+          [ "$ID" != "x" ] || { echo "::error::⚠ Pokladňa USG sa nedá jednoznačne nájsť."; echo "$ST" | jq -c '[.rooms[].name]'; exit 1; }
+          echo "$ST" | jq -r --argjson id "$ID" '"Pokladňa: " + (.rooms[] | select(.id == $id) | .name)'
+          curl -fsS -m 30 -b c.txt "$U/api/admin/revenues?from=$DAY&to=$DAY" | jq -e '.total | has("invoice")' >/dev/null \
+            || { echo "::error::⚠ Server ešte nemá verziu s faktúrou."; exit 1; }
+          R=$(curl -fsS -m 30 -b c.txt "$U/api/staff/rooms/$ID/revenue")
+          if echo "$R" | jq -e '((.revenue.invoice // 0) >= 1400) or any(.shifts[]; .invoice >= 1400)' >/dev/null; then echo "Faktúra 1400 € už je zapísaná – nič nemením."; exit 0; fi
+          if echo "$R" | jq -e '.revenue != null and .revenue.dayClosed == true' >/dev/null; then
+            echo "::error::⚠ USG má deň už ukončený – existujúci zápis nemením, treba doplniť ručne (Tržby → Opraviť)."; exit 1; fi
+          B='{"total":"1400","card":"0","cash":"0","qr":"0","invoice":"1400","closedBy":"Pali (faktúra)","note":"faktúra so splatnosťou"}'
+          O=$(curl -sS -m 30 -b c.txt -H 'Content-Type: application/json' -d "$B" "$U/api/staff/rooms/$ID/shift")
+          echo "$O" | jq -e '.shiftNo' >/dev/null || { echo "::error::⚠ Zápis zlyhal: $(echo "$O" | jq -c .error)"; exit 1; }
+          echo "$O" | jq -r '"Zapísané: \(.shiftNo). smena USG – faktúra \(.shifts[-1].invoice) €. Deň ukončený: \(.revenue.dayClosed)"'
