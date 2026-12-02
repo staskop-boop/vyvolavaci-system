@@ -234,6 +234,20 @@ async function shot(page, name) {
     await b3.close();
   });
 
+  // ---------- 4. vianočná téma aj pri „obmedziť pohyb“ (Linux mini PC to hlási sám) ----------
+  await step('Vianoce: vločky padajú aj pri prefers-reduced-motion', async () => {
+    const b4 = await chromium.launch();
+    const p4 = await b4.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+    await p4.goto(BASE + '/obrazovka/?tema=vianoce');
+    await p4.waitForSelector('body.theme-christmas .flake', { state: 'attached', timeout: 5000 });
+    const pos = () => p4.evaluate(() => [...document.querySelectorAll('.flake')].map((f) => { const r = f.getBoundingClientRect(); return [r.width, r.top]; }));
+    const a = await pos(); await sleep(600); const b = await pos();
+    assert.equal(a.length, 26);
+    assert.ok(a.every(([w]) => w > 0), 'vločky sú skryté');
+    assert.ok(a.some(([, t], i) => Math.abs(t - b[i][1]) > 1), 'vločky sa nehýbu');
+    await b4.close();
+  });
+
   await stopServer();
   console.log(`\nVýsledok: ${results.filter((r) => r[0] === 'OK  ').length} OK, ${results.filter((r) => r[0] === 'SKIP').length} preskočené`);
   process.exit(0);
