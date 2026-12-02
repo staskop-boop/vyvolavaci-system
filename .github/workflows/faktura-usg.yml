@@ -34,7 +34,19 @@ jobs:
           R=$(curl -fsS -m 30 -b c.txt "$U/api/staff/rooms/$ID/revenue")
           if echo "$R" | jq -e '((.revenue.invoice // 0) >= 1400) or any(.shifts[]; .invoice >= 1400)' >/dev/null; then echo "Faktúra 1400 € už je zapísaná – nič nemením."; exit 0; fi
           if echo "$R" | jq -e '.revenue != null and .revenue.dayClosed == true' >/dev/null; then
-            echo "::error::⚠ USG má deň už ukončený – existujúci zápis nemením, treba doplniť ručne (Tržby → Opraviť)."; exit 1; fi
+            # deň USG je už ukončený: faktúra sa PRIPOČÍTA (karta/hotovosť/QR ostávajú), zapíše sa ako oprava do záznamu zmien
+            EU='def c: (. * 100 | round); def e: (if . % 100 < 10 then "\(. / 100 | floor).0\(. % 100)" else "\(. / 100 | floor).\(. % 100)" end);'
+            if echo "$R" | jq -e '.shifts | length > 0' >/dev/null; then
+              B=$(echo "$R" | jq -c "$EU"' .shifts[-1] as $x | {shiftNo: $x.shiftNo, total: (($x.total|c) + 140000 | e), card: ($x.card|c|e), cash: ($x.cash|c|e), qr: ($x.qr|c|e),
+                invoice: ((($x.invoice // 0)|c) + 140000 | e), note: ((if ($x.note // "") == "" then "" else $x.note + "; " end) + "faktúra 1400 € doplnená")}')
+              O=$(curl -sS -m 30 -b c.txt -H 'Content-Type: application/json' -d "$B" "$U/api/staff/rooms/$ID/shift")
+            else
+              B=$(echo "$R" | jq -c "$EU"' .revenue as $x | {total: (($x.total|c) + 140000 | e), card: ($x.card|c|e), cash: ($x.cash|c|e), qr: ($x.qr|c|e),
+                invoice: ((($x.invoice // 0)|c) + 140000 | e), note: ((if ($x.note // "") == "" then "" else $x.note + "; " end) + "faktúra 1400 € doplnená"), closedBy: $x.closedBy}')
+              O=$(curl -sS -m 30 -b c.txt -X PUT -H 'Content-Type: application/json' -d "$B" "$U/api/admin/revenues/$DAY/$ID")
+            fi
+            echo "$O" | jq -e '.revenue.invoice >= 1400' >/dev/null || { echo "::error::⚠ Doplnenie zlyhalo: $(echo "$O" | jq -c .error)"; exit 1; }
+            echo "Doplnené: faktúra 1400 € pripočítaná k už ukončenému dňu USG."; exit 0; fi
           B='{"total":"1400","card":"0","cash":"0","qr":"0","invoice":"1400","closedBy":"Pali (faktúra)","note":"faktúra so splatnosťou"}'
           O=$(curl -sS -m 30 -b c.txt -H 'Content-Type: application/json' -d "$B" "$U/api/staff/rooms/$ID/shift")
           echo "$O" | jq -e '.shiftNo' >/dev/null || { echo "::error::⚠ Zápis zlyhal: $(echo "$O" | jq -c .error)"; exit 1; }
