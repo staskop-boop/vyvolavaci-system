@@ -187,7 +187,8 @@ class Auth {
   }
   roomOk(roomId) {
     if (roomId == null || roomId === '') return { roomId: null };
-    const r = this.db.prepare('SELECT id FROM rooms WHERE id = ? AND active = 1').get(Number(roomId));
+    // 2026-12-02 (Pali): aj vypnutá ambulancia (pokladňa bez vyvolávania, napr. USG) – konto tam len zapisuje tržbu
+    const r = this.db.prepare('SELECT id FROM rooms WHERE id = ?').get(Number(roomId));
     return r ? { roomId: r.id } : { error: 'Vyberte platné pracovisko.' };
   }
   createUser(b) {

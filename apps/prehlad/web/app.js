@@ -156,7 +156,7 @@
     const t = S.finToday, m = S.finMonth;
     const rooms = t.days.length ? t.days[0].rooms : [];
     const ended = st.revenueDone || {}, intake = st.intakeEnded || {};
-    const active = (st.rooms || []).filter((r) => r.active !== false && !(st.roomsClosed || []).includes(r.id) && ((st.doctors || {})[r.id] || ended[r.id] || intake[r.id]));
+    const active = (st.rooms || []).filter((r) => ended[r.id] || (r.active !== false && !(st.roomsClosed || []).includes(r.id) && ((st.doctors || {})[r.id] || intake[r.id])));
     const status = active.map((r) => { const x = rooms.find((y) => y.roomId === r.id);
       return `<tr><td>${esc(r.name)}${x && x.closedBy ? `<div class="hint">uzávierka: ${esc(x.closedBy)}</div>` : ''}</td><td class="num">${x ? `<b>${eur(x.total)}</b>` : intake[r.id] ? '<span class="hint">prijímanie ukončené</span>' : '<span class="hint">ešte pracuje</span>'}</td>
         <td class="num">${x ? eur(x.card) : ''}</td><td class="num">${x ? eur(x.cash) : ''}</td><td class="num">${x ? eur(x.qr) : ''}</td></tr>`; }).join('');

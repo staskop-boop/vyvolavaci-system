@@ -530,6 +530,15 @@
     }
     // 2026-12-02 (Pali): každá ambulancia ukončuje sama – 1) prijímanie pacientov, 2) deň so zápisom tržby
     const intakeHere = (st.intakeEnded || {})[S.roomId], revHere = (st.revenueDone || {})[S.roomId];
+    // 2026-12-02 (Pali): pokladňa bez vyvolávania (napr. USG, kým tam nebeží vyvolávací systém) – sestra len zapíše tržbu.
+    // Konto priradené k vypnutej ambulancii dostane hore výzvu; inak tlačidlo „Tržba pokladne bez vyvolávania“.
+    const offRooms = st.rooms.filter((r) => !r.active);
+    const myOff = nurse && S.user.roomId != null ? offRooms.find((r) => r.id === S.user.roomId) : null;
+    if (myOff) {
+      const rv = (st.revenueDone || {})[myOff.id];
+      alerts.push(`<div class="alert alert-info rev-only" role="status"><div class="grow"><b>💶 ${esc(myOff.name)}: ${rv ? `tržba je zapísaná (${esc(fmtTime(rv.updatedAt || rv.at))}).` : 'vyvolávanie tu ešte nebeží – na konci dňa tu len zapíšete tržbu.'}</b></div>
+        <button class="btn btn-sm ${rv ? '' : 'btn-primary'} needs-online" data-act="revenue" data-room="${myOff.id}" ${dis}>${rv ? 'Opraviť tržbu' : '💶 Ukončiť deň – zapísať tržbu'}</button></div>`);
+    }
     const anyRoomEnded = Object.keys(st.intakeEnded || {}).length > 0;
     if (revHere) alerts.push(`<div class="alert alert-info day-end" role="status"><div class="grow"><b>✅ ${esc(roomName(S.roomId))}: deň je ukončený, tržba zapísaná o ${esc(fmtTime(revHere.updatedAt || revHere.at))}.</b>
       ${st.dayEnd ? 'Tablet už nevydáva poradové čísla.' : 'Ostatné ambulancie ešte prijímajú pacientov.'}</div>
@@ -692,6 +701,7 @@
           <select id="room">${active.map((r) => `<option value="${r.id}" ${r.id === S.roomId ? 'selected' : ''}>${esc(r.name)}${r.id === def ? ' (predvolená)' : ''}${isClosed(r.id) ? ' – dnes neordinuje' : ''}</option>`).join('')}</select>
           <label class="check hint"><input type="checkbox" id="room-def" ${S.roomId === def ? 'checked' : ''}> Predvolená pre tento počítač</label>
           <label class="check hint"><input type="checkbox" id="show-all" ${all ? 'checked' : ''}> Pacienti všetkých pracovísk</label>
+          ${nurse && offRooms.length ? `<button type="button" class="btn btn-sm needs-online" data-act="revenue-other" ${dis} title="Pokladňa, kde ešte nebeží vyvolávanie (napr. USG) – len zápis tržby">💶 Tržba pokladne bez vyvolávania</button>` : ''}
         </div>
       </section>
       ${alerts.length ? `<div class="a-alerts">${alerts.join('')}</div>` : ''}</div>
@@ -823,7 +833,8 @@
       case 'open-history': S.historyDay = b.dataset.day; return go('history');
       case 'day-reopen': return reopenDay();
       case 'day-reopen-all': return reopenDay(true);
-      case 'revenue': return revenueDialog();
+      case 'revenue': return revenueDialog(b.dataset.room ? Number(btn.dataset.room) : null);
+      case 'revenue-other': return revenueOther();
       case 'room-reopen': return act(() => api(`/api/staff/rooms/${S.roomId}/closed`, { body: { closed: false } }), `${roomName(S.roomId)} dnes opäť ordinuje.`);
     }
   });
@@ -906,8 +917,22 @@
    */
   const euro = (v) => { const t = String(v == null ? '' : v).replace(/[\s\u00a0€]/g, '').replace(',', '.'); if (t === '') return 0; return /^\d{1,7}(\.\d{1,2})?$/.test(t) ? Math.round(Number(t) * 100) : NaN; };
   const fmtEur = (c) => (c / 100).toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
-  async function revenueDialog() {
-    const roomId = S.roomId;
+  /** 2026-12-02 (Pali): výber pokladne bez vyvolávania (vypnutá ambulancia, napr. USG) a zápis jej tržby. */
+  async function revenueOther() {
+    const off = S.staff.rooms.filter((r) => !r.active);
+    if (!off.length) return;
+    let id = off[0].id;
+    if (off.length > 1) {
+      id = await modal({ title: 'Tržba pokladne bez vyvolávania', okText: 'Pokračovať',
+        body: `<div class="field"><label for="ro-room">Pokladňa (pracovisko)</label><select id="ro-room">${off.map((r) => `<option value="${r.id}">${esc(r.name)}${(S.staff.revenueDone || {})[r.id] ? ' – zapísaná' : ''}</option>`).join('')}</select></div>`,
+        onOk: (root) => Number(root.querySelector('#ro-room').value) });
+      if (!id) return;
+    }
+    return revenueDialog(id);
+  }
+
+  async function revenueDialog(forRoom) {
+    const roomId = forRoom || S.roomId;
     if (!roomId) return toast('Najprv vyberte pracovisko.', 'error');
     let prev = null;
     try { prev = (await api(`/api/staff/rooms/${roomId}/revenue`)).revenue; } catch (e) { return handleError(e); }
@@ -2223,14 +2248,14 @@
         ${users.map((u) => `<tr data-user="${u.id}"><td><b>${esc(u.username)}</b></td>
           <td>${kindSelect('u-kind', kindOf(u))}</td>
           <td>${docSelect('u-doc', u.doctorName, s.doctorList)}${docSelect('u-nurse', u.nurseName, s.nurseList, null, 'nurse')}</td>
-          <td><select class="u-room"><option value="">všetky</option>${rooms.filter((r) => r.active).map((r) => `<option value="${r.id}" ${r.id === u.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></td>
+          <td><select class="u-room"><option value="">všetky</option>${rooms.map((r) => `<option value="${r.id}" ${r.id === u.roomId ? 'selected' : ''}>${esc(r.name)}${r.active ? '' : ' (len tržba)'}</option>`).join('')}</select></td>
           <td><input type="checkbox" class="u-active" ${u.active ? 'checked' : ''} style="width:20px;height:20px"></td>
           <td><input type="password" class="u-pw" placeholder="${u.noPassword ? 'nastaviť heslo' : 'ponechať'}" autocomplete="new-password" style="width:150px">${u.noPassword ? '<div class="hint" style="margin:4px 0 0"><b>⚠ Bez hesla</b> – prihlásenie nejde, kým ho nenastavíte.</div>' : ''}</td>
           <td class="actions"><button class="btn btn-sm btn-primary" data-user-save="${u.id}">Uložiť</button></td></tr>`).join('')}
         </tbody></table>
         <form class="row" id="f-user">
           <input type="text" id="nu-name" placeholder="meno konta, napr. ambulancia1" title="Malé písmená bez diakritiky a medzier" maxlength="30" autocapitalize="none" style="min-width:220px">
-          <select id="nu-room">${rooms.filter((r) => r.active).map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}<option value="">všetky pracoviská</option></select>
+          <select id="nu-room">${rooms.map((r) => `<option value="${r.id}">${esc(r.name)}${r.active ? '' : ' (len tržba)'}</option>`).join('')}<option value="">všetky pracoviská</option></select>
           <input type="password" id="nu-pw" placeholder="heslo (aspoň 10 znakov)" autocomplete="new-password">
           ${kindSelect('', 'staff', 'nu-kind')}
           ${docSelect('', null, s.doctorList, 'nu-doc')}
