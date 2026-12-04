@@ -1405,12 +1405,14 @@
     if (!t) return;
     if (!needsDoneReason(t) || !doneReasons().length) return act(() => api(`/api/staff/tickets/${t.id}/done`, { body: {} }), `${t.code}: Ukončený`);
     const where = t.status === 'waiting' ? 'čaká na lekára, ale lekár ho ešte nevyvolal' : 'je u sestry a k lekárovi nebol poslaný';
+    // 2026-12-04 (Pali): z radu k lekárovi pacient takmer vždy u lekára bol (lekár ho len nevyvolal) – predvolená prvá voľba
+    const inDoctorQueue = t.stage === 'doctor';
     const res = await modal({
       title: `Ukončiť bez lekára – ${t.code}`,
       okText: '✓ Ukončiť',
       body: `<p>Pacient ${where}. <b>Vyberte, prečo ho ukončujete bez lekára</b> – dôvod sa uloží do histórie a štatistík.</p>
         <div class="reason-list" role="radiogroup" aria-label="Dôvod ukončenia bez lekára">${doneReasons().map((r) => `<label class="reason-opt">
-          <input type="radio" name="m-reason" value="${esc(r.id)}"><span><b>${esc(r.label)}</b>${r.hint ? `<small>${esc(r.hint)}</small>` : ''}</span></label>`).join('')}</div>
+          <input type="radio" name="m-reason" value="${esc(r.id)}" ${inDoctorQueue && r.id === 'zabudla' ? 'checked' : ''}><span><b>${esc(r.label)}</b>${r.hint ? `<small>${esc(r.hint)}</small>` : ''}</span></label>`).join('')}</div>
         <div class="field reason-other" hidden><label for="m-reason-text">Aký dôvod?</label><input id="m-reason-text" maxlength="200" autocomplete="off" placeholder="napr. išiel na pohotovosť"></div>
         <p class="hint">Ak lekár pacienta vyšetril, ale v systéme ho nevyvolal (alebo sa zabudlo prekliknúť), vyberte prvú možnosť – pacient sa započíta lekárovi. Pri omyle sa dá pacient vrátiť v zozname Ukončení (↩ Vrátiť).</p>`,
       onOk: async (root) => {

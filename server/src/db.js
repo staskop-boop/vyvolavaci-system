@@ -296,11 +296,13 @@ function jednorazoveDoplneniaLekara(db) {
  */
 const JEDNORAZOVE_U_LEKARA = [
   { key: 'uLekara:2026-12-04#hemoroidy', day: '2026-12-04', text: /hemoroid/i },
+  // 10:03 (Pali): č. 6 ukončila sestra v Amb. č. 4 „iný dôvod: … presunutý už na amb. č. 4“ – u lekára bol
+  { key: 'uLekara:2026-12-04#presunuty', day: '2026-12-04', text: /presunut|hemoroid/i },
 ];
 function jednorazoveULekara(db) {
   for (const v of JEDNORAZOVE_U_LEKARA) {
     if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(v.key)) continue;
-    const rows = db.prepare(`SELECT e.id AS ev, e.note, e.room_id, t.id, t.home_room_id FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
+    const rows = db.prepare(`SELECT e.id AS ev, e.note, e.room_id, e.doctor, t.id, t.home_room_id FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
       WHERE t.day = ? AND t.status = 'done' AND e.type = 'done' AND e.note LIKE 'ine:%' AND NOT EXISTS (SELECT 1 FROM ticket_events d WHERE d.ticket_id = t.id
         AND ((d.type IN ('call','recall') AND d.stage = 'doctor') OR (d.type = 'to_doctor' AND d.note = 'priamo') OR d.type = 'to_final'))`).all(v.day)
       .filter((r) => v.text.test(r.note));
@@ -313,7 +315,7 @@ function jednorazoveULekara(db) {
     try {
       for (const r of rows) {
         const room = r.home_room_id ?? r.room_id;
-        const doc = room != null ? doctorOf(room) : null;
+        const doc = r.doctor || (room != null ? doctorOf(room) : null);
         if (!doc) continue;
         fixed += db.prepare("UPDATE ticket_events SET note = 'zabudla', doctor = ?, room_id = ? WHERE id = ?").run(doc, room, r.ev).changes;
       }
