@@ -142,7 +142,8 @@ const SERVICE_ALIAS = { 'Vstup': 'Vstupné vyšetrenie' };
  * V udalosti „done“ sa ukladá id (note), pri „ine“ aj text („ine: …“). Poradie = poradie v ponuke.
  */
 const DONE_REASONS = [
-  { id: 'zabudla', label: 'Zabudla prekliknúť k lekárovi', hint: 'pacient u lekára bol' },
+  // 2026-12-04 (Pali): pacient u lekára bol, len ho v systéme nikto nevyvolal / neprekliklo sa → započíta sa lekárovi ambulancie
+  { id: 'zabudla', label: 'Bol u lekára – nevyvolali ho v systéme', hint: 'lekár ho vyšetril, len sa zabudlo prekliknúť; započíta sa lekárovi' },
   { id: 'omyl', label: 'Omyl', hint: 'zlé tlačidlo alebo iný pacient' },
   { id: 'len-sestra', label: 'Prišiel len k sestre', hint: 'odber, preväz, recept, papiere' },
   { id: 'odisiel', label: 'Pacient odišiel bez lekára', hint: 'nechcel čakať, prišlo mu zle…' },
@@ -1635,9 +1636,10 @@ class Store extends EventEmitter {
     // transition zapísal udalosť bez dôvodu – doplníme dôvod, krok a mená (sestra/lekár ambulancie)
     const ev = this.db.prepare("SELECT id, room_id FROM ticket_events WHERE ticket_id = ? AND type = 'done' ORDER BY id DESC LIMIT 1").get(row.id);
     const a = this.actorNames(userId);
-    const room = ev.room_id;
-    this.db.prepare('UPDATE ticket_events SET note = ?, stage = ?, nurse = ?, doctor = ? WHERE id = ?').run(note, row.stage,
-      a.nurse || (room != null && this.nursesToday()[room]) || null, a.doctor || (room != null && this.doctorsToday()[room]) || null, ev.id);
+    // 2026-12-04: pacient v rade k lekárovi nemá ambulanciu (room_id) – patrí ambulancii, do ktorej radu bol poslaný
+    const room = ev.room_id ?? row.room_id ?? row.home_room_id ?? null;
+    this.db.prepare('UPDATE ticket_events SET note = ?, stage = ?, nurse = ?, doctor = ?, room_id = ? WHERE id = ?').run(note, row.stage,
+      a.nurse || (room != null && this.nursesToday()[room]) || null, a.doctor || (room != null && this.doctorsToday()[room]) || null, room, ev.id);
     log.info('Ukončený bez lekára', { code: row.code, reason: note });
     return res;
   }
@@ -1905,8 +1907,12 @@ class Store extends EventEmitter {
       LEFT JOIN rooms r ON r.id = e.room_id WHERE t.day BETWEEN ? AND ? AND e.type IN ('call','recall','to_doctor','to_nurse','to_final','final_back','auto_done') ORDER BY e.id`).all(from, to);
     // dôvod ukončenia bez lekára (posledné ukončenie čísla)
     const reasonOf = new Map();
-    for (const e of this.db.prepare(`SELECT e.ticket_id, e.note FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
-      WHERE t.day BETWEEN ? AND ? AND e.type = 'done' ORDER BY e.id`).all(from, to)) reasonOf.set(e.ticket_id, e.note);
+    const doneDoctor = new Map();   // 2026-12-04: „bol u lekára – nevyvolali ho v systéme“ → lekár ambulancie z udalosti done
+    for (const e of this.db.prepare(`SELECT e.ticket_id, e.note, e.doctor FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
+      WHERE t.day BETWEEN ? AND ? AND e.type = 'done' ORDER BY e.id`).all(from, to)) {
+      reasonOf.set(e.ticket_id, e.note);
+      if (String(e.note || '').split(':')[0].trim() === 'zabudla' && e.doctor) doneDoctor.set(e.ticket_id, e.doctor); else doneDoctor.delete(e.ticket_id);
+    }
     const byT = new Map();
     for (const e of evs) {
       const x = byT.get(e.ticket_id) || { first: null, lastCall: null, doctor: null, nurse: null, room: null, twoStep: false,
@@ -1957,9 +1963,13 @@ class Store extends EventEmitter {
       const x = byT.get(t.id);
       if (!x || !x.first) continue;
       const two = x.twoStep;
+      // 2026-12-04 (Pali): pacient bol u lekára, len ho lekár v systéme nevyvolal (sestra ho ukončila „Bol u lekára“) –
+      // ráta sa lekárovi ambulancie do počtu pacientov; časy u lekára nie sú známe, preto sa nepočítajú
+      const noCallDoctor = two && !x.doctorStart && t.status === 'done' && !x.auto ? doneDoctor.get(t.id) || null : null;
+      if (noCallDoctor) x.doctor = noCallDoctor;
       // v štatistike lekára sú len pacienti, ktorí k nemu prišli (pri dvoch krokoch); v štatistike sestier len dvojkrokové návštevy
       // pacient ukončený len u sestry (k lekárovi neišiel) sa lekárovi nepočíta – ale počet sa vráti, aby súčty sedeli s ambulanciami
-      if (groupBy === 'doctor' && two && !x.doctorStart) {
+      if (groupBy === 'doctor' && two && !x.doctorStart && !noCallDoctor) {
         if (!keyMap) {
           nurseOnly++;
           const why = x.auto ? 'Zabudnuté ukončenie (automaticky)' : t.status === 'absent' ? 'Neprítomný' : t.status === 'done'
@@ -1994,7 +2004,7 @@ class Store extends EventEmitter {
         }
         const doctorView = groupBy === 'doctor' && two;
         // čakanie: lekár = na lekára, ostatní = od príchodu po vstup k sestre
-        if (doctorView) { const dw = x.direct ? 0 : x.sent ? min(x.doctorStart, x.sent) : null; if (dw != null && dw >= 0) s.waits.push(dw); }
+        if (doctorView) { const dw = !x.doctorStart ? null : x.direct ? 0 : x.sent ? min(x.doctorStart, x.sent) : null; if (dw != null && dw >= 0) s.waits.push(dw); }
         else { const w = min(visitStart, t.created_at); if (w >= 0) s.waits.push(w); }
         if (t.planned_at) {
           const d = (Date.parse(visitStart) - Math.max(Date.parse(t.planned_at), Date.parse(t.created_at) || 0)) / 60000;

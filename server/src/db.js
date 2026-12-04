@@ -185,6 +185,7 @@ function open(file = config.dbFile) {
   migrate(db);
   try { jednorazoveVyradenia(db); } catch (e) { console.error('⚠ Jednorazové vyradenie zo štatistík zlyhalo:', e.message); }
   try { jednorazoveDoplneniaLekara(db); } catch (e) { console.error('⚠ Jednorazové doplnenie lekára zlyhalo:', e.message); }
+  try { jednorazoveULekara(db); } catch (e) { console.error('⚠ Jednorazové pripísanie pacientov lekárovi zlyhalo:', e.message); }
   try { ostryStart(db, file); } catch (e) { console.error('⚠ Vymazanie údajov spred ostrej prevádzky zlyhalo – nič sa nezmazalo:', e.message); }
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
   return db;
@@ -284,6 +285,42 @@ function jednorazoveDoplneniaLekara(db) {
       db.exec('COMMIT');
     } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
     if (fixed) console.log(`Doplnený lekár ${doctors[0]} do ${fixed} vyvolaní (${v.day}, ${v.room}).`);
+  }
+}
+
+/**
+ * 2026-12-04 (Pali): pacientov na hemoroidy poslala sestra do radu lekára Amb. č. 1, lekár ich vyšetril, ale v systéme
+ * ich nevyvolal – sestra ich ukončila s iným dôvodom „vyšetrený na hemoroidovej amb.“ a lekár mal v štatistike 0.
+ * Takéto ukončenia sa jednorazovo prepíšu na „Bol u lekára – nevyvolali ho v systéme“ (zabudla) s lekárom ambulancie,
+ * do ktorej radu boli poslaní. Lekár sa berie zo zápisu personálu dňa (staff_days) – len keď je v ambulancii práve jeden.
+ */
+const JEDNORAZOVE_U_LEKARA = [
+  { key: 'uLekara:2026-12-04#hemoroidy', day: '2026-12-04', text: /hemoroid/i },
+];
+function jednorazoveULekara(db) {
+  for (const v of JEDNORAZOVE_U_LEKARA) {
+    if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(v.key)) continue;
+    const rows = db.prepare(`SELECT e.id AS ev, e.note, e.room_id, t.id, t.home_room_id FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
+      WHERE t.day = ? AND t.status = 'done' AND e.type = 'done' AND e.note LIKE 'ine:%' AND NOT EXISTS (SELECT 1 FROM ticket_events d WHERE d.ticket_id = t.id
+        AND ((d.type IN ('call','recall') AND d.stage = 'doctor') OR (d.type = 'to_doctor' AND d.note = 'priamo') OR d.type = 'to_final'))`).all(v.day)
+      .filter((r) => v.text.test(r.note));
+    const doctorOf = (room) => {
+      const d = db.prepare("SELECT DISTINCT name FROM staff_days WHERE day = ? AND kind = 'doctor' AND room_id = ?").all(v.day, room).map((r) => r.name);
+      return d.length === 1 ? d[0] : null;
+    };
+    let fixed = 0;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const r of rows) {
+        const room = r.home_room_id ?? r.room_id;
+        const doc = room != null ? doctorOf(room) : null;
+        if (!doc) continue;
+        fixed += db.prepare("UPDATE ticket_events SET note = 'zabudla', doctor = ?, room_id = ? WHERE id = ?").run(doc, room, r.ev).changes;
+      }
+      db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(v.key, JSON.stringify({ at: new Date().toISOString(), found: rows.length, fixed }));
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+    if (fixed) console.log(`Pripísaní lekárovi (bol u lekára bez vyvolania): ${fixed} pacienti (${v.day}).`);
   }
 }
 

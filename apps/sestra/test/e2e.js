@@ -565,7 +565,7 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await grpRow('now-nurse').getByRole('button', { name: /Ukončený/ }).click();
     await row(A, 'tbl-finished', tn).waitFor();
     await row(A, 'tbl-called', tn2).getByRole('button', { name: /Ukončený bez lekára/ }).click();
-    await A.locator('.reason-opt', { hasText: 'Zabudla prekliknúť k lekárovi' }).click();
+    await A.locator('.reason-opt', { hasText: 'Bol u lekára – nevyvolali ho v systéme' }).click();
     await shot(A, '27-dovod-bez-lekara');
     await A.click('#m-ok');
     await row(A, 'tbl-finished', tn2).waitFor();
@@ -575,7 +575,7 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await hr.getByText('Vyvolaný sestrou (Daniela Fetyková) – Ambulancia č. 1').waitFor();
     for (const txt of ['Pridaný sestrou', 'Registrácia (lístok)'].slice(0, 0).concat(['Poslaný k lekárovi sestrou', 'Vyvolaný lekárom (MUDr. Pavel Staško)', 'Poslaný k sestre lekárom', 'Vrátený od sestry späť k lekárovi', 'Ukončený sestrou (po lekárovi)']))
       assert.ok(await hr.getByText(txt).count(), 'v histórii chýba: ' + txt);
-    await A.locator('#hist-detail tr', { hasText: tn2 }).first().getByText(/dôvod: Zabudla prekliknúť k lekárovi/).waitFor();
+    await A.locator('#hist-detail tr', { hasText: tn2 }).first().getByText(/dôvod: Bol u lekára – nevyvolali ho v systéme/).waitFor();
     await shot(A, '22-historia-priebeh');
     await A.click('.tab[data-view=queue]');
     ok('dva kroky: sestra a lekár ráno, vyvolanie k sestre, „K lekárovi“, rad „Čakajú na lekára“, vyvolanie k lekárovi, „K sestre na ukončenie“ a „Ukončený“ u sestry');
