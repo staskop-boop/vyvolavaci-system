@@ -457,7 +457,7 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await A.evaluate(async (id) => { const d = (await (await fetch('/api/staff/state')).json()).day; await fetch(`/api/admin/revenues/${d}/${id}`, { method: 'DELETE' }); await fetch(`/api/admin/rooms/${id}`, { method: 'DELETE' }); }, offId);
     // 2026-12-02 (Pali): ranná smena uzavrie pokladňu, poobedná pokračuje – deň = súčet smien
     await A.click('#btn-shift');
-    await A.locator('#m-title', { hasText: 'Ukončiť smenu' }).waitFor();
+    await A.locator('#m-title', { hasText: 'Striedanie smien' }).waitFor();
     await A.fill('#rev-total', '300'); await A.fill('#rev-cash', '300');
     if (await A.locator('#rev-who-no').count()) await A.click('#rev-who-no');
     await A.fill('#rev-who', 'Ranná sestra');
@@ -510,7 +510,7 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await toastWith(A, /Nastavenia boli uložené/);
     assert.equal((await display()).soundVolume, 170);
     await shot(A, '12-hlasitost');
-    ok('Ukončiť prijímanie a obnovenie, Ukončiť deň s povinnou tržbou a menom, Ukončiť smenu (deň = súčet smien), karta Tržby; ambulancia „dnes neordinuje nikto“; posuvník hlasitosti');
+    ok('Ukončiť prijímanie a obnovenie, Ukončiť deň s povinnou tržbou a menom, Striedanie smien (deň = súčet smien), karta Tržby; ambulancia „dnes neordinuje nikto“; posuvník hlasitosti');
 
     // 11c. 2026-11-17: dva kroky – sestra, potom lekár (TV ukáže najprv sestru, potom lekára)
     await A.click('.tab[data-view=queue]');

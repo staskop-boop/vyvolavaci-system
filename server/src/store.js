@@ -697,7 +697,9 @@ class Store extends EventEmitter {
     const e = (c) => Math.round(c) / 100;
     const o = { day: r.day, roomId: r.room_id, roomName: r.room_name, total: e(r.total), card: e(r.card), cash: e(r.cash), qr: e(r.qr), invoice: e(r.invoice || 0),
       note: r.note || '', nurse: r.nurse || null, doctor: r.doctor || null, closedBy: r.closed_by || null,
-      dayClosed: r.day_closed == null ? true : !!r.day_closed,
+      // 2026-12-04 (Pali): minulý deň je ukončený vždy – aj keď sestra na konci dňa stlačila len „Ukončiť smenu“
+      dayClosed: r.day_closed == null || !!r.day_closed || String(r.day) < clock.today(),
+      shiftOnly: !r.day_closed,
       createdAt: r.created_at, createdBy: r.created_by, updatedAt: r.updated_at, updatedBy: r.updated_by };
     if (shifts) o.shifts = shifts.map((x) => this.shiftOut(x));
     return o;
@@ -795,6 +797,8 @@ class Store extends EventEmitter {
     b = b || {};
     const fix = b.shiftNo != null && b.shiftNo !== '';
     if (!fix && this.revenueDoneToday()[room.id]) throw conflict(`${room.name}: deň je už ukončený. Tržbu môžete opraviť.`);
+    // 2026-12-04 (Pali): po „Ukončiť prijímanie“ už žiadna ďalšia smena nepríde – uzávierka je koniec dňa
+    if (!fix && this.intakeEnded()[room.id]) return { ...this.saveRevenue(room.id, b, user), closedDay: true };
     const v = this.revenueInput(b, { needName: !fix });
     const now = clock.nowIso(), who = (user && user.username) || null;
     let n;
