@@ -1,0 +1,39 @@
+# Dočasné (2026-12-04, Pali): zapnutie Ambulancie č. 3 (hemoroidy) a č. 4 (USG) – zatiaľ bez obrazovky na 2. poschodí.
+# Volá to isté ako tlačidlo Nastavenia → Ambulancie → „Zapnúť druhú čakáreň“. Do logu nejdú mená pacientov ani personálu.
+name: Ambulancie 3 a 4
+on:
+  push:
+    branches: ['claude/project-thread-9vl99j']
+    paths: ['.github/workflows/amb-3-4.yml']
+permissions: { contents: read }
+jobs:
+  amb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ADNA_URL: https://vyvolavaci.adna.sk
+      HESLO: ${{ secrets.ADNA_NOVE_HESLO }}
+      ZAPNUT: '0'
+    steps:
+      - name: Stav a zapnutie
+        run: |
+          set -e
+          [ -n "$HESLO" ] || { echo "::error::⚠ Chýba tajomstvo ADNA_NOVE_HESLO."; exit 1; }
+          jq -cn --arg p "$HESLO" '{username:"admin", password:$p, deviceLabel:"Ambulancie 3 a 4 (GitHub)"}' \
+            | curl -fsS -m 30 -c c.txt -H 'Content-Type: application/json' -d @- "$ADNA_URL/api/auth/login" -o /dev/null
+          T=$(awk '$6=="adna_session"{print $7}' c.txt); echo "::add-mask::$T"
+          stav() {
+            echo "--- Ambulancie"; curl -fsS -m 30 -b c.txt "$ADNA_URL/api/admin/rooms" | jq -c '.rooms[]'
+            echo "--- Kiosk"; curl -fsS -m 30 -b c.txt "$ADNA_URL/api/admin/settings" | jq -c '{kiosk: (.kiosk|{reasonsEnabled, askId, reasons: [.reasons[]|{id,target}]}), printer: .printer.enabled}'
+            echo "--- Kontá (rola, ambulancia, lekár áno/nie)"; curl -fsS -m 30 -b c.txt "$ADNA_URL/api/admin/users" | jq -c '.users[] | select(.active) | {u: .username, role, roomId, room: .roomName, lekar: .doctorName}'
+            echo "--- Dnes (personál zadaný v ambulanciách, bez mien)"; curl -fsS -m 30 -b c.txt "$ADNA_URL/api/staff/state" | jq -c '{doctors: ((.doctors // {}) | keys), nurses: ((.nurses // {}) | keys), closed: .roomsClosed, dayEnd: (.dayEnd != null)}'
+          }
+          stav
+          if [ "$ZAPNUT" = "1" ]; then
+            echo "=== Zapínam Ambulanciu č. 3 a č. 4"
+            curl -fsS -m 30 -b c.txt -X POST -H 'Content-Type: application/json' -d '{}' "$ADNA_URL/api/admin/rooms/second-screen" | jq -c '.rooms[] | {id,name,active,screen}'
+            stav
+            echo "--- TV 1 (čakáreň) – ambulancie na obrazovke"; curl -fsS -m 30 "$ADNA_URL/api/display/state" | jq -c '[.rooms[].name]'
+          fi
+          curl -s -m 20 -b c.txt -X POST -H 'Content-Type: application/json' -d '{}' "$ADNA_URL/api/auth/logout" -o /dev/null || true
+          rm -f c.txt
