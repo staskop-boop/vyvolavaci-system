@@ -1,4 +1,4 @@
-# Dočasné (2026-12-04): počká, kým server slúži novú verziu Prehľadu (PR #112). Len čítanie.
+# Dočasné (2026-12-04): počká, kým server slúži novú verziu Prehľadu (PR #114). Len čítanie.
 name: Overenie nasadenia
 on:
   push:
@@ -12,9 +12,9 @@ jobs:
       - run: |
           for i in $(seq 1 60); do
             V=$(curl -fsS -m 20 https://vyvolavaci.adna.sk/prehlad/sw.js | grep -o "adna-prehlad-v[0-9]*" || true)
-            A=$(curl -fsS -m 20 https://vyvolavaci.adna.sk/prehlad/app.js | grep -c "const isPc" || true)
+            A=$(curl -fsS -m 20 https://vyvolavaci.adna.sk/prehlad/app.js | grep -c "async function checkBoot" || true)
             S=$(curl -fsS -m 20 https://vyvolavaci.adna.sk/sestra/app.js | grep -c "Ďalší prihlásení" || true)
             echo "$(date -u +%T) Prehľad $V, nový kód Prehľad=$A Sestra=$S"
-            [ "$V" = "adna-prehlad-v13" ] && [ "$A" -ge 1 ] && [ "$S" -ge 1 ] && { echo "NASADENÉ"; exit 0; }
+            [ "$V" = "adna-prehlad-v14" ] && [ "$A" -ge 1 ] && [ "$S" -ge 1 ] && { echo "NASADENÉ"; exit 0; }
             sleep 10
           done; echo "::error::⚠ Nová verzia sa na serveri neobjavila"; exit 1
