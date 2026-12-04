@@ -126,6 +126,8 @@ async function step(name, fn) { await fn(); passed++; console.log('  ✓ ' + nam
       await ap.goto(URL_BASE + '/sestra/');
       await ap.fill('#un', 'admin'); await ap.fill('#pw', PASSWORD); await ap.click('#login-btn');
       await page.waitForFunction(() => /MUDr\. Kováč lekár · pracuje v Sestre \(konto admin\)/.test(document.querySelector('#prihlaseni')?.innerText || ''), null, { timeout: 8000 });
+      // 2026-12-04 (Pali): „pracuje len Brejdová“ – konto počítača sa nevypisuje ako ďalší človek
+      assert.ok(!/Správca \(admin\)|Konto admin/.test(await page.textContent('#prihlaseni')), 'konto počítača nie je osoba');
       await shot(page, 'prehlad-5a-pocitac-ambulancie.png');
       await pc0.close();
       const pc = await browser.newContext({ viewport: { width: 1400, height: 900 } });

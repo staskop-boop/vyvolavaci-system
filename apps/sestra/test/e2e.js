@@ -680,7 +680,8 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await shot(A, '28-statistiky-vykony');
     // 2026-12-01 (Pali): kto je prihlásený (v „Práve teraz“) a odpracované dni personálu
     await A.locator('#live-now #prihlaseni').waitFor();
-    await A.locator('#live-now .online-person', { hasText: 'správca' }).first().waitFor();
+    // 2026-12-04 (Pali): spoločné kontá počítačov (tu admin) sa medzi ľuďmi neukazujú
+    assert.equal(await A.locator('#live-now .online-person', { hasText: 'správca' }).count(), 0, 'konto správcu nie je osoba');
     await A.click('[data-group=days]');
     await A.locator('.stats-table th', { hasText: 'Odpracované dni' }).waitFor();
     await A.locator('#stats-out .stats-kpi', { hasText: 'dní, keď sa v ambulancii pracovalo' }).waitFor();
