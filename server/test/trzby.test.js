@@ -254,3 +254,34 @@ test('migrácia: staršia databáza bez stĺpca faktúra dostane invoice = 0', (
   assert.ok(db.prepare('PRAGMA table_info(revenue_shifts)').all().some((c) => c.name === 'invoice'));
   db.close();
 });
+
+// 2026-12-04 (Pali): „Prečo ambulancia beží, keď už spravili uzávierky?“ – sestry na konci dňa stláčali „Ukončiť smenu“
+test('smena po ukončení prijímania ukončí deň; minulý deň len so smenou je ukončený', async () => {
+  const room = r2;
+  const d0 = (await admin.get(`/api/staff/rooms/${room.id}/revenue`)).data;
+  if (d0.revenue) await admin.del(`/api/admin/revenues/${d0.revenue.day}/${room.id}`);
+  await admin.post('/api/staff/day-end', { ended: false, roomId: room.id });
+  // počas dňa: striedanie smien – deň beží ďalej
+  let r = await admin.post(`/api/staff/rooms/${room.id}/shift`, { total: '100', card: '100', cash: '0', qr: '0', closedBy: 'Ranná' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.revenue.dayClosed, false);
+  assert.equal(r.data.revenue.shiftOnly, true);
+  assert.ok(!r.data.closedDay);
+  // po „Ukončiť prijímanie“ je uzávierka pokladne koniec dňa
+  await admin.post('/api/staff/day-end', { ended: true, roomId: room.id });
+  r = await admin.post(`/api/staff/rooms/${room.id}/shift`, { total: '50', card: '0', cash: '50', qr: '0', closedBy: 'Poobedná' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.closedDay, true);
+  assert.equal(r.data.revenue.dayClosed, true);
+  assert.equal(r.data.revenue.total, 150);
+  assert.ok((await admin.get('/api/staff/state')).data.revenueDone[room.id]);
+  // starší deň, kde sa zapísala len smena (day_closed = 0), sa už neukazuje ako bežiaci
+  const today = (await pub.get('/api/health')).data.day;
+  const y = new Date(Date.parse(today + 'T12:00:00Z') - 86400000).toISOString().slice(0, 10);
+  const t = new Date().toISOString();
+  s.db.prepare(`INSERT INTO revenues (day, room_id, room_name, total, card, cash, qr, invoice, note, closed_by, day_closed, created_at, updated_at)
+    VALUES (?, ?, 'Amb.', 7000, 7000, 0, 0, 0, '', 'Ranná', 0, ?, ?)`).run(y, room.id, t, t);
+  const d = (await admin.get(`/api/admin/revenues?from=${y}&to=${y}`)).data;
+  const x = d.days[0].rooms.find((q) => q.roomId === room.id);
+  assert.equal(x.dayClosed, true);
+});

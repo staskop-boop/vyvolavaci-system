@@ -222,7 +222,7 @@
       const active = (st.rooms || []).filter((r) => ended[r.id] || rooms.some((y) => y.roomId === r.id) || (r.active !== false && !(st.roomsClosed || []).includes(r.id) && ((st.doctors || {})[r.id] || intake[r.id])));
       const rows = active.map((r) => { const x = rooms.find((y) => y.roomId === r.id);
         const sh = x && x.shifts && x.shifts.length > 1 ? `<div class="hint">${x.shifts.map((y) => `${y.shiftNo}. smena ${eur(y.total)}${y.closedBy ? ` (${esc(y.closedBy)})` : ''}`).join(' · ')}</div>` : '';
-        return `<tr><td><b>${esc(r.name)}</b>${x ? `<div class="hint fin-pay">${payLine(x)}</div>` : ''}${x && x.closedBy ? `<div class="hint">uzávierka: ${esc(x.closedBy)}${x.dayClosed === false ? ' · deň ešte beží' : ''}</div>` : ''}${sh}</td>
+        return `<tr><td><b>${esc(r.name)}</b>${x ? `<div class="hint fin-pay">${payLine(x)}</div>` : ''}${x && x.closedBy ? `<div class="hint">uzávierka: ${esc(x.closedBy)}${x.dayClosed === false ? ' · uzavretá len smena, deň ešte beží' : ''}</div>` : ''}${sh}</td>
           <td class="num">${x ? `<b>${eur(x.total)}</b>` : intake[r.id] ? '<span class="hint">prijímanie ukončené</span>' : '<span class="hint">ešte pracuje</span>'}</td></tr>`; }).join('');
       todayBox = `<div class="fin-today">
         <div class="fin-today-head"><h3>Dnes</h3><b>${eur(t.total.total)}</b><span class="hint">${rooms.length} z ${Math.max(active.length, rooms.length)} pokladní uzavretých</span></div>
@@ -245,7 +245,7 @@
       const sumRows = (list, lbl) => list.map((x) => `<tr><td>${esc(lbl(x))}<div class="hint fin-pay">${payLine(x)}</div></td><td class="num"><b>${eur(x.total)}</b></td></tr>`).join('');
       const missing = r.missing.filter((m) => !m.today);
       const dayRows = r.days.map((d) => `<tr class="fin-day"><td><b>${esc(fmtDay(d.day))}</b></td><td class="num"><b>${eur(d.total)}</b></td></tr>
-        ${d.rooms.map((x) => `<tr class="fin-room"><td>${esc(x.roomName)}<div class="hint fin-pay">${payLine(x)}</div><div class="hint">uzávierka: ${esc(x.closedBy || '–')}${x.doctor ? ` · ${esc(x.doctor)}` : ''}${x.dayClosed === false ? ' · <b>deň ešte beží</b>' : ''}${x.note ? ` · ${esc(x.note)}` : ''}</div>
+        ${d.rooms.map((x) => `<tr class="fin-room"><td>${esc(x.roomName)}<div class="hint fin-pay">${payLine(x)}</div><div class="hint">uzávierka: ${esc(x.closedBy || '–')}${x.doctor ? ` · ${esc(x.doctor)}` : ''}${x.dayClosed === false ? ' · <b>uzavretá len smena, deň ešte beží</b>' : ''}${x.note ? ` · ${esc(x.note)}` : ''}</div>
           ${x.shifts && x.shifts.length > 1 ? `<div class="hint">${x.shifts.map((y) => `${y.shiftNo}. smena: <b>${eur(y.total)}</b>${y.invoice ? ` (faktúra ${eur(y.invoice)})` : ''}${y.closedBy ? ` – ${esc(y.closedBy)}` : ''}`).join('<br>')}</div>` : ''}</td>
           <td class="num">${eur(x.total)}</td></tr>`).join('')}`).join('');
       body = `<p class="hint">${from === to ? esc(fmtDay(from)) : `${esc(fmtDay(from))} – ${esc(fmtDay(to))}`}</p>
@@ -267,7 +267,7 @@
     return `<section class="card" id="financie"><h2>💶 Tržby</h2>${todayBox}
       <h3 class="fin-h">Štatistiky tržieb</h3>
       <div class="chips" role="group" aria-label="Obdobie tržieb">${chips}</div>${custom}${body}
-      <p class="hint">Tržbu zapisuje sestra pri „Ukončiť smenu“ / „Ukončiť deň“. Opraviť alebo doplniť ju vie správca v Sestre → Tržby.</p></section>`;
+      <p class="hint">Tržbu zapisuje sestra pri „Striedanie smien“ / „Ukončiť deň“. Opraviť alebo doplniť ju vie správca v Sestre → Tržby.</p></section>`;
   }
 
   // ---------- 2026-12-01 (Pali): kto je práve prihlásený na ambulancii (sestry aj lekári) ----------
