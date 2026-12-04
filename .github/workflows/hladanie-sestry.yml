@@ -63,6 +63,8 @@ jobs:
               }
               for (const [k, c] of hits) { n++; console.log(`ZHODA v tabuľke ${t}, ${k} (${c}×)`); }
             }
+            const pocet = (q) => { try { return db.prepare(q).get().c; } catch { return "?"; } };
+            console.log(`Kontrola rozsahu: rôznych sestier v udalostiach ${pocet("SELECT COUNT(DISTINCT nurse) c FROM ticket_events WHERE nurse IS NOT NULL")}, posledná udalosť ${pocet("SELECT MAX(at) c FROM ticket_events")}`);
             console.log(n ? `Zhôd v databáze: ${n}` : `V databáze (${tabs.length} tabuliek okrem pacientov) sa Brejdová/Breidová/Braidová nenachádza.`);
           ' "$RUNNER_TEMP/adna.db"
           rm -f "$RUNNER_TEMP/adna.db"
