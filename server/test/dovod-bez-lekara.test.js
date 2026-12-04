@@ -91,3 +91,19 @@ test('„Bol u lekára“ z radu k lekárovi sa započíta lekárovi ambulancie 
   const p = wd.people.find((x) => x.name === 'MUDr. Ján Kúdela');
   assert.equal(p && p.patientDays, 1);
 });
+
+// 2026-12-04 (Pali): štatistika ambulancií musí sedieť s lekármi – „Bol u lekára“ patrí ambulancii lekára, nie tej, kde bol u sestry
+test('„Bol u lekára“ po presune do radu inej ambulancie sa ráta tej ambulancii', async () => {
+  const st = (await admin.get('/api/staff/state')).data;
+  const other = st.rooms.find((r) => r.id !== room.id);
+  assert.ok(other, 'treba dve ambulancie');
+  const cnt = async (name) => ((await admin.get(`/api/admin/stats?from=${day}&to=${day}&groupBy=room`)).data.doctors.find((d) => d.doctor === name) || { patients: 0 }).patients;
+  const [a0, b0] = [await cnt(room.name), await cnt(other.name)];
+  const id = await card('D6');
+  await admin.post(`/api/staff/tickets/${id}/call`, { roomId: room.id });
+  await admin.post(`/api/staff/tickets/${id}/to-doctor`, {});
+  assert.equal((await admin.post(`/api/staff/tickets/${id}/room`, { roomId: other.id, stage: 'doctor' })).status, 200);
+  assert.equal((await lekar.post(`/api/staff/tickets/${id}/done`, { reason: 'zabudla' })).status, 200);
+  assert.equal(await cnt(other.name), b0 + 1, 'ambulancia lekára');
+  assert.equal(await cnt(room.name), a0, 'nie ambulancia sestry');
+});

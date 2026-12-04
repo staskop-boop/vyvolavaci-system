@@ -1907,11 +1907,11 @@ class Store extends EventEmitter {
       LEFT JOIN rooms r ON r.id = e.room_id WHERE t.day BETWEEN ? AND ? AND e.type IN ('call','recall','to_doctor','to_nurse','to_final','final_back','auto_done') ORDER BY e.id`).all(from, to);
     // dôvod ukončenia bez lekára (posledné ukončenie čísla)
     const reasonOf = new Map();
-    const doneDoctor = new Map();   // 2026-12-04: „bol u lekára – nevyvolali ho v systéme“ → lekár ambulancie z udalosti done
-    for (const e of this.db.prepare(`SELECT e.ticket_id, e.note, e.doctor FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
-      WHERE t.day BETWEEN ? AND ? AND e.type = 'done' ORDER BY e.id`).all(from, to)) {
+    const doneDoctor = new Map();   // 2026-12-04: „bol u lekára – nevyvolali ho v systéme“ → lekár (a ambulancia) z udalosti done
+    for (const e of this.db.prepare(`SELECT e.ticket_id, e.note, e.doctor, r.name AS room FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
+      LEFT JOIN rooms r ON r.id = e.room_id WHERE t.day BETWEEN ? AND ? AND e.type = 'done' ORDER BY e.id`).all(from, to)) {
       reasonOf.set(e.ticket_id, e.note);
-      if (String(e.note || '').split(':')[0].trim() === 'zabudla' && e.doctor) doneDoctor.set(e.ticket_id, e.doctor); else doneDoctor.delete(e.ticket_id);
+      if (String(e.note || '').split(':')[0].trim() === 'zabudla' && e.doctor) doneDoctor.set(e.ticket_id, { doctor: e.doctor, room: e.room }); else doneDoctor.delete(e.ticket_id);
     }
     const byT = new Map();
     for (const e of evs) {
@@ -1966,7 +1966,8 @@ class Store extends EventEmitter {
       // 2026-12-04 (Pali): pacient bol u lekára, len ho lekár v systéme nevyvolal (sestra ho ukončila „Bol u lekára“) –
       // ráta sa lekárovi ambulancie do počtu pacientov; časy u lekára nie sú známe, preto sa nepočítajú
       const noCallDoctor = two && !x.doctorStart && t.status === 'done' && !x.auto ? doneDoctor.get(t.id) || null : null;
-      if (noCallDoctor) x.doctor = noCallDoctor;
+      // pacient patrí ambulancii, kde bol u lekára (nie tej, kde ho vzala sestra) – inak by lekár a ambulancie nesedeli
+      if (noCallDoctor) { x.doctor = noCallDoctor.doctor; if (noCallDoctor.room) x.room = noCallDoctor.room; }
       // v štatistike lekára sú len pacienti, ktorí k nemu prišli (pri dvoch krokoch); v štatistike sestier len dvojkrokové návštevy
       // pacient ukončený len u sestry (k lekárovi neišiel) sa lekárovi nepočíta – ale počet sa vráti, aby súčty sedeli s ambulanciami
       if (groupBy === 'doctor' && two && !x.doctorStart && !noCallDoctor) {
