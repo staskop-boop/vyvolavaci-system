@@ -30,6 +30,8 @@ jobs:
           echo "Kópia databázy: $(stat -c %s "$RUNNER_TEMP/adna.db") B"
           T=$(awk '$6=="adna_session"{print $7}' c.txt); echo "::add-mask::$T"
           echo "ADNA_COOKIE=adna_session=$T" >> "$GITHUB_ENV"
+      - name: Priebeh dnešného dňa (diagnostika)
+        run: node --disable-warning=ExperimentalWarning server/scripts/kontrola-statistik-den.js "$RUNNER_TEMP/adna.db"
       - name: Nezávislý prepočet a porovnanie
         run: node --disable-warning=ExperimentalWarning server/scripts/kontrola-statistik.js "$RUNNER_TEMP/adna.db"
       - name: Tlačidlá obdobia v Štatistikách (prehliadač)

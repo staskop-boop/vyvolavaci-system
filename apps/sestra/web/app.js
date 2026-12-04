@@ -1340,7 +1340,7 @@
         <div class="reason-list" role="radiogroup" aria-label="Dôvod ukončenia bez lekára">${doneReasons().map((r) => `<label class="reason-opt">
           <input type="radio" name="m-reason" value="${esc(r.id)}"><span><b>${esc(r.label)}</b>${r.hint ? `<small>${esc(r.hint)}</small>` : ''}</span></label>`).join('')}</div>
         <div class="field reason-other" hidden><label for="m-reason-text">Aký dôvod?</label><input id="m-reason-text" maxlength="200" autocomplete="off" placeholder="napr. išiel na pohotovosť"></div>
-        <p class="hint">Ak bol pacient u lekára a len ste zabudli prekliknúť, vyberte prvú možnosť. Pri omyle sa dá pacient vrátiť v zozname Ukončení (↩ Vrátiť).</p>`,
+        <p class="hint">Ak lekár pacienta vyšetril, ale v systéme ho nevyvolal (alebo sa zabudlo prekliknúť), vyberte prvú možnosť – pacient sa započíta lekárovi. Pri omyle sa dá pacient vrátiť v zozname Ukončení (↩ Vrátiť).</p>`,
       onOk: async (root) => {
         if (S.conn !== 'online') throw new Error('Nie je spojenie so serverom.');
         const picked = root.querySelector('input[name="m-reason"]:checked');

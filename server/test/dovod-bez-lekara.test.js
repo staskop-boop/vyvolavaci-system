@@ -63,8 +63,27 @@ test('pacient, ktorý bol u lekára, dôvod nepotrebuje', async () => {
 
 test('štatistika lekárov rozpíše „len u sestry“ podľa dôvodu', async () => {
   const r = (await admin.get(`/api/admin/stats?from=${day}&to=${day}`)).data;
+  // D1 („bol u lekára“) sa ráta lekárovi ambulancie len keď je lekár známy – pri D1 ešte nebol zadaný, ostáva „len u sestry“
   assert.equal(r.nurseOnly, 2);
   const m = Object.fromEntries(r.nurseOnlyReasons.map((x) => [x.reason, x.count]));
-  assert.equal(m['Zabudla prekliknúť k lekárovi'], 1);
+  assert.equal(m['Bol u lekára – nevyvolali ho v systéme'], 1);
   assert.equal(m['Iný dôvod: išiel na pohotovosť'], 1);
+});
+
+// 2026-12-04 (Pali): lekár pacienta vyšetril, ale v systéme ho nevyvolal – sestra ho ukončí „Bol u lekára“ a ráta sa lekárovi
+test('„Bol u lekára“ z radu k lekárovi sa započíta lekárovi ambulancie (bez časov u lekára)', async () => {
+  const before = (await admin.get(`/api/admin/stats?from=${day}&to=${day}`)).data;
+  const kud = (x) => (x.doctors.find((d) => d.doctor === 'MUDr. Ján Kúdela') || { patients: 0 }).patients;
+  const id = await card('D5');
+  await admin.post(`/api/staff/tickets/${id}/call`, { roomId: room.id });
+  await admin.post(`/api/staff/tickets/${id}/to-doctor`, {});
+  const r = await admin.post(`/api/staff/tickets/${id}/done`, { reason: 'zabudla' });
+  assert.equal(r.status, 200);
+  const ev = (await admin.get(`/api/staff/history?day=${day}`)).data.events.filter((e) => e.ticketId === id && e.type === 'done').pop();
+  assert.equal(ev.note, 'zabudla');
+  const after = (await admin.get(`/api/admin/stats?from=${day}&to=${day}`)).data;
+  assert.equal(kud(after), kud(before) + 1, 'pacient sa pripísal lekárovi');
+  assert.equal(after.nurseOnly, before.nurseOnly, 'nie je „len u sestry“');
+  const st = (await admin.get('/api/staff/state')).data;
+  assert.match(st.doneReasons[0].label, /Bol u lekára/);
 });
