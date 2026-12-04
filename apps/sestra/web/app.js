@@ -150,6 +150,18 @@
     const lr = active.find((r) => r.id === l);
     return lr.screen === 2 ? active.filter((r) => r.screen === 2) : [lr];
   }
+  /**
+   * 2026-12-04 (Pali): na 2. poschodí sú v Amb. 3 a 4 dvaja lekári, ale jedna sestra – sestra vidí a obsluhuje oba rady naraz.
+   * Ambulancie, ktorých pacientov sestra vidí spolu: pri uzamknutej ambulancii druhej obrazovky všetky jej ambulancie, inak len vybraná.
+   */
+  function groupIds() {
+    const l = lockedRoom();
+    if (l == null) return S.roomId == null ? [] : [S.roomId];
+    const ids = roomChoices().map((r) => r.id);
+    return ids.length > 1 ? ids : [S.roomId];
+  }
+  /** Do ktorej ambulancie sa pacient vyvolá: pacient s ambulanciou zo skupiny ide k svojej (k svojmu lekárovi), inak vybraná. */
+  const callRoomFor = (t) => (t && t.homeRoomId != null && groupIds().length > 1 && groupIds().includes(t.homeRoomId) ? t.homeRoomId : S.roomId);
   function lockRoom(id) {
     if (!lockAcc()) return;
     lsSet(LS_AMB + S.user.username, id == null ? null : String(id));
@@ -461,7 +473,7 @@
   // v2.1: každá ambulancia vidí predvolene svojich pacientov (+ spoločných, napr. z tabletu)
   const showAll = () => lsGet(LS_ALL) === '1';
   // 2026-12-02: spoločný pacient patrí k jednej obrazovke – Amb. 1 a 2 nevidia spoločných pacientov druhej čakárne (Amb. 3, USG) a naopak
-  const mineFilter = (t) => t.homeRoomId === S.roomId || (t.homeRoomId == null && (S.roomId == null || (t.screen || 1) === roomScreen(S.roomId)));
+  const mineFilter = (t) => t.homeRoomId === S.roomId || (t.homeRoomId != null && groupIds().includes(t.homeRoomId)) || (t.homeRoomId == null && (S.roomId == null || (t.screen || 1) === roomScreen(S.roomId)));
   const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}` : `${m} min`);
   // v2: poradie = plánovaný čas (ak je zadaný), inak čas príchodu – rovnako ako na serveri
   const orderKey = (t) => t.plannedAt || t.createdAt;
@@ -549,8 +561,8 @@
     const waitingDoc = st.tickets.filter((t) => t.status === 'waiting' && t.stage === 'doctor' && mine(t)).sort(byDocOrder);
     // hlavný rad: sestra volá k sebe, lekár k sebe
     const waiting = isDocAcc ? waitingDoc : waitingNurse;
-    const called = st.tickets.filter((t) => t.status === 'called' && (all || t.roomId === S.roomId || mineFilter(t))).sort((a, b) => (b.calledAt || '').localeCompare(a.calledAt || ''));
-    const finished = st.tickets.filter((t) => (t.status === 'done' || t.status === 'absent') && (all || t.roomId === S.roomId || mineFilter(t))).sort((a, b) => (b.finishedAt || '').localeCompare(a.finishedAt || ''));
+    const called = st.tickets.filter((t) => t.status === 'called' && (all || groupIds().includes(t.roomId) || mineFilter(t))).sort((a, b) => (b.calledAt || '').localeCompare(a.calledAt || ''));
+    const finished = st.tickets.filter((t) => (t.status === 'done' || t.status === 'absent') && (all || groupIds().includes(t.roomId) || mineFilter(t))).sort((a, b) => (b.finishedAt || '').localeCompare(a.finishedAt || ''));
     const nWaitAll = st.tickets.filter((t) => t.status === 'waiting' && (isDocAcc ? t.stage === 'doctor' : (t.stage || 'nurse') === 'nurse')).length;
     const nurseNow = (st.nurses || {})[S.roomId] || null;
     const delay = (st.settings.roomDelays || {})[S.roomId];
@@ -608,6 +620,12 @@
     else if (st.dayEnd) alerts.push(`<div class="alert alert-info day-end" role="status"><div class="grow"><b>🏁 Príjem pacientov je ukončený (od ${esc(fmtTime(st.dayEnd.at))}).</b>
       Tablet už nevydáva poradové čísla a obrazovka v čakárni oznamuje, že dnes už nových pacientov neprijímame. Čakajúcich ešte môžete vyvolať.</div>
       ${nurse && !anyRoomEnded ? `<button class="btn btn-sm needs-online" data-act="day-reopen-all" ${dis}>Obnoviť príjem</button>` : ''}</div>`);
+    // 2026-12-04: jedna sestra pre viac ambulancií (2. poschodie) – upozornenie, ak v druhej ešte nie je zadaný lekár alebo sestra
+    for (const gid of groupIds()) {
+      if (gid === S.roomId || isClosed(gid) || ((st.doctors || {})[gid] && (st.nurses || {})[gid])) continue;
+      alerts.push(`<div class="alert alert-warn" role="alert"><div class="grow"><b>⚠ ${esc(roomName(gid))}: nie je zadaný ${(st.doctors || {})[gid] ? 'sestra' : 'lekár'}.</b> Bez lekára sa tu pacient nedá vyvolať.</div>
+        <button class="btn btn-sm needs-online" data-act="staff-other" data-room="${gid}" ${dis}>Zadať lekára a sestru</button></div>`);
+    }
     if (closedHere) alerts.push(`<div class="alert alert-info" role="status"><div class="grow"><b>${esc(roomName(S.roomId))}: dnes tu neordinuje nikto.</b>
       Ambulancia sa nezobrazuje na obrazovke v čakárni ani vo výbere ambulancie. Keď v nej niekto začne ordinovať, zadajte lekára alebo vyvolajte pacienta.</div>
       ${nurse ? `<button class="btn btn-sm needs-online" data-act="room-reopen" ${dis}>Ambulancia ordinuje</button>` : ''}</div>`);
@@ -757,7 +775,8 @@
         </div>
         <div class="rb-pick">
           ${roomSel.length > 1 ? `<label class="lbl" for="room">${locked != null ? 'Prepnúť ambulanciu' : 'Zmeniť pracovisko'}</label>
-          <select id="room">${roomSel.map((r) => `<option value="${r.id}" ${r.id === S.roomId ? 'selected' : ''}>${esc(r.name)}${r.id === def ? ' (predvolená)' : ''}${isClosed(r.id) ? ' – dnes neordinuje' : ''}</option>`).join('')}</select>` : `<span class="hint" id="room-locked">Inú ambulanciu vyberiete po odhlásení a novom prihlásení.</span>`}
+          <select id="room">${roomSel.map((r) => `<option value="${r.id}" ${r.id === S.roomId ? 'selected' : ''}>${esc(r.name)}${r.id === def ? ' (predvolená)' : ''}${isClosed(r.id) ? ' – dnes neordinuje' : ''}</option>`).join('')}</select>
+          ${groupIds().length > 1 ? `<span class="hint" id="room-group">Pacientov ${esc(groupIds().map(roomName).join(' a '))} vidíte spolu – každý sa vyvolá do svojej ambulancie (k svojmu lekárovi). Prepínač mení lekára, sestru, meškanie a tržbu.</span>` : ''}` : `<span class="hint" id="room-locked">Inú ambulanciu vyberiete po odhlásení a novom prihlásení.</span>`}
           ${locked != null ? '' : `<label class="check hint"><input type="checkbox" id="room-def" ${S.roomId === def ? 'checked' : ''}> Predvolená pre tento počítač</label>`}
           <label class="check hint"><input type="checkbox" id="show-all" ${all ? 'checked' : ''}> Pacienti všetkých pracovísk</label>
           ${nurse && offRooms.length ? `<button type="button" class="btn btn-sm needs-online" data-act="revenue-other" ${dis} title="Pokladňa, kde ešte nebeží vyvolávanie (napr. USG) – len zápis tržby">💶 Tržba pokladne bez vyvolávania</button>` : ''}
@@ -823,7 +842,9 @@
     document.querySelectorAll('[data-pohlad]').forEach((b) => { b.onclick = () => { lsSet(LS_POHLAD + S.user.username, b.dataset.pohlad); renderQueue(); }; });
     document.getElementById('show-all').onchange = (e) => { lsSet(LS_ALL, e.target.checked ? '1' : null); renderQueue(); };
     document.getElementById('btn-next').onclick = () => act(
-      () => api('/api/staff/call-next', { body: { roomId: S.roomId, stage: isDocAcc ? 'doctor' : 'nurse' } }),
+      () => (groupIds().length > 1 && waiting.length
+        ? api(`/api/staff/tickets/${waiting[0].id}/call`, { body: { roomId: callRoomFor(waiting[0]) } })   // 2026-12-04: spoločný rad Amb. 3 a 4
+        : api('/api/staff/call-next', { body: { roomId: S.roomId, stage: isDocAcc ? 'doctor' : 'nurse' } })),
       (r) => `Vyvolané ${r.ticket.code} – ${r.ticket.roomName}`);
   }
 
@@ -899,6 +920,7 @@
       case 'revenue-other': return revenueOther();
       case 'shift': return revenueDialog(b.dataset.room ? Number(b.dataset.room) : null, 'shift');
       case 'shift-fix': return revenueDialog(null, 'fix');
+      case 'staff-other': { S.roomId = Number(b.dataset.room); reportRoom(); renderQueue(); return askDoctor(false); }
       case 'room-reopen': return act(() => api(`/api/staff/rooms/${S.roomId}/closed`, { body: { closed: false } }), `${roomName(S.roomId)} dnes opäť ordinuje.`);
     }
   });
@@ -1444,16 +1466,17 @@
     const outOfOrder = waiting.length && waiting[0].id !== t.id;
     // 2026-11-23 (Pali): pacient patrí inej ambulancii – vyvolanie ponúkne jeho ambulanciu, aby sa nezapísal do cudzej
     const rooms = roomsOpen(S.roomId);
-    const other = t.homeRoomId && t.homeRoomId !== S.roomId && rooms.some((r) => r.id === t.homeRoomId) ? t.homeRoomId : null;
+    const here = callRoomFor(t);   // 2026-12-04: sestra pre Amb. 3 aj 4 – pacient ide do svojej ambulancie bez otázky
+    const other = t.homeRoomId && t.homeRoomId !== here && rooms.some((r) => r.id === t.homeRoomId) ? t.homeRoomId : null;
     if (!outOfOrder && !other) {
-      return act(() => api(`/api/staff/tickets/${t.id}/call`, { body: { roomId: S.roomId } }), (r) => `Vyvolané ${r.ticket.code} – ${r.ticket.roomName}`);
+      return act(() => api(`/api/staff/tickets/${t.id}/call`, { body: { roomId: here } }), (r) => `Vyvolané ${r.ticket.code} – ${r.ticket.roomName}`);
     }
     const res = await modal({
       title: `Vyvolať ${t.code}`,
       okText: 'Vyvolať',
       body: `${outOfOrder ? `<p class="alert alert-info">Číslo nie je na rade (na rade je ${esc(waiting[0].code)}). Vyvolanie mimo poradia je v poriadku, napr. pre objednaného pacienta.</p>` : ''}
         ${other ? `<p class="alert alert-info">Pacient patrí do ambulancie <b>${esc(t.homeRoomName || '')}</b> – vyvolá sa tam. Ak ho naozaj prevezmete vy, vyberte svoju ambulanciu.</p>` : ''}
-        <div class="field"><label for="m-room">Ambulancia</label><select id="m-room">${rooms.map((r) => `<option value="${r.id}" ${r.id === (other || S.roomId) ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
+        <div class="field"><label for="m-room">Ambulancia</label><select id="m-room">${rooms.map((r) => `<option value="${r.id}" ${r.id === (other || here) ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
         ${outOfOrder ? `<div class="field" style="margin-top:14px"><label for="m-note">Dôvod (nepovinné, vidí len personál)</label><textarea id="m-note" maxlength="200" placeholder="napr. objednaný na 9:30"></textarea></div>` : ''}`,
       onOk: async (root) => {
         if (S.conn !== 'online') throw new Error('Nie je spojenie so serverom.');

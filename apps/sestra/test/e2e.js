@@ -751,6 +751,24 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await C.locator('#room-name', { hasText: 'Ambulancia č. 3 (USG)' }).waitFor();
     assert.equal(await C.locator('.modal', { hasText: 'V ktorej ambulancii' }).count(), 0, 'po obnovení sa už nepýta');
     if (await C.locator('#m-doc').count()) await C.click('#m-cancel');
+    // 2026-12-04 (Pali): Amb. 3 a 4 – dvaja lekári, jedna sestra: pacientov oboch vidí spolu, každý sa vyvolá do svojej ambulancie
+    await A.evaluate(async () => {
+      const rooms = (await (await fetch('/api/admin/rooms')).json()).rooms;
+      const id = (n) => rooms.find((r) => r.name === n).id;
+      const post = (b) => fetch('/api/staff/cards', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+      await post({ cardNo: 'U1', plannedTime: '07:10', roomId: id('Ambulancia č. 3 (USG)') });
+      await post({ cardNo: 'H1', plannedTime: '07:05', roomId: id('Ambulancia č. 4') });
+    });
+    await row(C, 'tbl-waiting', 'U1').waitFor();
+    await row(C, 'tbl-waiting', 'H1').waitFor();
+    await C.locator('#room-group').waitFor();
+    await C.locator('.alert', { hasText: 'Ambulancia č. 4: nie je zadaný lekár' }).waitFor();
+    await shot(C, '32-amb-3-a-4-spolu');
+    await C.click('#btn-next');   // na rade je H1 (Amb. 4), hoci je vybraná Amb. 3
+    await row(C, 'tbl-called', 'H1').getByText('Ambulancia č. 4').first().waitFor();
+    await row(C, 'tbl-waiting', 'U1').getByRole('button', { name: /Vyvolať/ }).click();
+    await row(C, 'tbl-called', 'U1').getByText('Ambulancia č. 3 (USG)').first().waitFor();
+    if (await C.locator('#m-doc').count()) await C.click('#m-cancel');
     await C.click('#btn-logout'); await C.click('#m-ok');
     await C.locator('#pw').waitFor();
     await C.fill('#un', 'sestra3'); await C.fill('#pw', 'Heslo-sestry-03'); await C.click('#login-btn');
@@ -763,7 +781,7 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await shot(C, '31-ambulancia-uzamknuta');
     await ctxC.close();
     assert.ok(await A.locator('#room').count() === 0 || (await A.locator('#room option').count()) > 2, 'správca vidí všetky ambulancie');
-    ok('sestra si po prihlásení vyberie ambulanciu, ostatné zmiznú; na Amb. 3 (USG) a 4 prepína medzi nimi; odhlásenie výber zruší');
+    ok('sestra si po prihlásení vyberie ambulanciu, ostatné zmiznú; na Amb. 3 (USG) a 4 vidí oba rady a každý pacient sa vyvolá k svojmu lekárovi; odhlásenie výber zruší');
 
     // 12. ukončenie dňa s potvrdením
     await A.click('.tab[data-view=admin]');
