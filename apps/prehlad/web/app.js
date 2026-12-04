@@ -291,8 +291,12 @@
       const p = presence(st, k, n, r.id);
       return `<li><span class="${p.on ? 'on-mark' : 'off-dot'}" aria-hidden="true">${p.on ? '●' : '○'}</span> <b>${esc(n)}</b> <span class="hint">${l} · ${esc(p.text)}</span></li>`;
     }).join('');
-    const groups = rooms.map((r) => ({ name: r.name, room: r, list: on.filter((o) => o.roomId === r.id && !((o.kind === 'doctor' || o.kind === 'nurse') && assigned.has(o.name))) }));
-    const rest = on.filter((o) => !rooms.some((r) => r.id === o.roomId));
+    // 2026-12-04 (Pali): „pracuje len Brejdová“ – ukazujú sa len ľudia; spoločné kontá počítačov (sestra1, sestra2, admin) nie sú osoby.
+    // Počítač sa spomenie len pri ambulancii, kde nie je zadaný nikto („prihlásený počítač, lekár a sestra nezadaní“).
+    const isPc = (o) => o.kind === 'room' || o.kind === 'admin';
+    const groups = rooms.map((r) => ({ name: r.name, room: r, pcs: on.filter((o) => o.roomId === r.id && isPc(o)),
+      list: on.filter((o) => o.roomId === r.id && !isPc(o) && !((o.kind === 'doctor' || o.kind === 'nurse') && assigned.has(o.name))) }));
+    const rest = on.filter((o) => !isPc(o) && !rooms.some((r) => r.id === o.roomId));
     if (rest.length) groups.push({ name: 'Bez ambulancie', list: rest });
     // počet ľudí, ktorí práve pracujú: zadaní lekári/sestry s ● + iné osobné kontá prihlásené mimo zadania
     const people = rooms.reduce((n, r) => n + [['doctor', st.doctors?.[r.id]], ['nurse', st.nurses?.[r.id]]].filter(([k, x]) => x && presence(st, k, x, r.id).on).length, 0)
@@ -301,7 +305,9 @@
       <p class="hint">● = pracuje v aplikácii Sestra práve teraz – vlastným kontom, alebo na počítači, ktorý má vybranú túto ambulanciu. Prehľad v mobile sa nepočíta.</p>
       <div class="online">${groups.map((g) => { const sv = g.room ? staffOf(g.room) : '';
         return `<div class="online-room"><h3>${esc(g.name)}</h3>
-        ${sv || g.list.length ? `<ul>${sv}${g.list.map(person).join('')}</ul>` : '<p class="hint">Nikto nie je prihlásený.</p>'}</div>`; }).join('')}</div></section>`;
+        ${sv || g.list.length ? `<ul>${sv}${g.list.map(person).join('')}</ul>`
+          : g.pcs && g.pcs.length ? `<p class="hint">Lekár a sestra nie sú zadaní – v Sestre je prihlásený počítač (konto ${esc(g.pcs.map((o) => o.name).join(', '))}).</p>`
+          : '<p class="hint">Nikto nie je prihlásený.</p>'}</div>`; }).join('')}</div></section>`;
   }
   function renderRooms(st, w, c) {
     const rooms = (st.rooms || []).filter((r) => r.active);

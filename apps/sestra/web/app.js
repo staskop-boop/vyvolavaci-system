@@ -1565,9 +1565,15 @@
         <span class="hint">${l} · ${own ? 'prihlásený(á) vlastným kontom' : pc ? `pracuje v Sestre (konto ${esc(pc.name)})` : 'zadaný(á), v Sestre nikto neprihlásený'}</span></span>`;
     }).join('');
     const assigned = new Set(rooms.flatMap((r) => [(st.doctors || {})[r.id], (st.nurses || {})[r.id]]).filter(Boolean));
-    return `<h3 class="online-title" id="prihlaseni">Kto je prihlásený</h3><div class="stats-scroll"><table class="stats-table"><thead><tr><th>Ambulancia</th><th>Lekár a sestra</th><th>Prihlásené kontá teraz</th></tr></thead><tbody>
-      ${groups.map((g) => { const r = rooms.find((x) => x.name === g.name); const list = g.list.filter((o) => !((o.kind === 'doctor' || o.kind === 'nurse') && assigned.has(o.name) && r));
-        return `<tr><td class="doc">${esc(g.name)}</td><td>${r ? staffOf(r) || '<span class="hint">Lekár a sestra nezadaní.</span>' : ''}</td><td>${list.length ? list.map(who).join('') : g.list.length ? '' : '<span class="hint">Nikto nie je prihlásený.</span>'}</td></tr>`; }).join('')}</tbody></table></div>
+    // 2026-12-04 (Pali): ukazujú sa len ľudia – spoločné kontá počítačov (sestra1, sestra2, admin) nie sú osoby;
+    // počítač sa spomenie len pri ambulancii, kde nie je zadaný lekár ani sestra
+    const isPc = (o) => o.kind === 'room' || o.kind === 'admin';
+    return `<h3 class="online-title" id="prihlaseni">Kto je prihlásený</h3><div class="stats-scroll"><table class="stats-table"><thead><tr><th>Ambulancia</th><th>Lekár a sestra</th><th>Ďalší prihlásení</th></tr></thead><tbody>
+      ${groups.map((g) => { const r = rooms.find((x) => x.name === g.name); const pcs = g.list.filter(isPc);
+        const list = g.list.filter((o) => !isPc(o) && !((o.kind === 'doctor' || o.kind === 'nurse') && assigned.has(o.name) && r));
+        const sv = r ? staffOf(r) : '';
+        if (!r && !list.length) return '';
+        return `<tr><td class="doc">${esc(g.name)}</td><td>${r ? sv || (pcs.length ? `<span class="hint">Nezadaní – v Sestre je prihlásený počítač (konto ${esc(pcs.map((o) => o.name).join(', '))}).</span>` : '<span class="hint">Lekár a sestra nezadaní.</span>') : ''}</td><td>${list.length ? list.map(who).join('') : '<span class="hint">–</span>'}</td></tr>`; }).join('')}</tbody></table></div>
       <p class="hint">● = pracuje v aplikácii Sestra práve teraz – vlastným kontom, alebo na počítači, ktorý má vybranú túto ambulanciu. Prehľad v mobile sa nepočíta.</p>`;
   }
   /** 2026-11-24 (Pali): ktorá ambulancia je práve ako zaplnená a aké má aktuálne meškanie oproti termínom. */
