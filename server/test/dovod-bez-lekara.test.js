@@ -86,4 +86,8 @@ test('„Bol u lekára“ z radu k lekárovi sa započíta lekárovi ambulancie 
   assert.equal(after.nurseOnly, before.nurseOnly, 'nie je „len u sestry“');
   const st = (await admin.get('/api/staff/state')).data;
   assert.match(st.doneReasons[0].label, /Bol u lekára/);
+  // odpracované dni: lekár má deň „s pacientmi“ aj keď pacientov len ukončili ako „Bol u lekára“
+  const wd = (await admin.get(`/api/admin/work-days?from=${day}&to=${day}`)).data;
+  const p = wd.people.find((x) => x.name === 'MUDr. Ján Kúdela');
+  assert.equal(p && p.patientDays, 1);
 });

@@ -2279,7 +2279,8 @@ class Store extends EventEmitter {
       if (r.room_id != null && rooms.has(r.room_id)) p.rooms.add(rooms.get(r.room_id));
     }
     const evs = this.db.prepare(`SELECT DISTINCT t.day, e.doctor, e.nurse, e.room_id FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
-      WHERE t.day BETWEEN ? AND ? AND e.type IN ('call', 'recall') AND (e.doctor IS NOT NULL OR e.nurse IS NOT NULL)`).all(f, t);
+      WHERE t.day BETWEEN ? AND ? AND (e.type IN ('call', 'recall') OR (e.type = 'done' AND e.note = 'zabudla'))
+        AND (e.doctor IS NOT NULL OR e.nurse IS NOT NULL)`).all(f, t);   // 2026-12-04: aj „Bol u lekára“ bez vyvolania
     for (const e of evs) {
       for (const [kind, name] of [['doctor', e.doctor], ['nurse', e.nurse]]) {
         if (!name) continue;
