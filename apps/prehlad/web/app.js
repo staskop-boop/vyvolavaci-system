@@ -470,6 +470,21 @@
     return `<section class="card" id="odpracovane"><h2>Odpracované dni</h2>${head}${body}</section>`;
   }
 
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user) { loadStats(); render(); } });
+  // 2026-12-04 (Pali): po aktualizácii servera sa Prehľad načíta znova sám (inak v mobile ostal starý vzhľad, kým sa appka nezavrela)
+  let bootId = null;
+  async function checkBoot() {
+    try {
+      const h = await (await fetch('/api/health', { cache: 'no-store' })).json();
+      if (!h.boot) return;
+      if (bootId && h.boot !== bootId) {
+        const a = document.activeElement;
+        if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) return;   // práve niečo píše – skúsi neskôr
+        location.reload(); return;
+      }
+      bootId = h.boot;
+    } catch {}
+  }
+  checkBoot(); setInterval(() => { if (!document.hidden) checkBoot(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkBoot(); if (!document.hidden && S.user) { loadStats(); render(); } });
   start();
 })();
