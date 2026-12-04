@@ -24,6 +24,7 @@ jobs:
             | curl -fsS -m 30 -c c.txt -H 'Content-Type: application/json' -d @- "$ADNA_URL/api/auth/login" -o /dev/null
           T=$(awk '$6=="adna_session"{print $7}' c.txt); echo "::add-mask::$T"
           curl -fsS -m 30 -b c.txt "$ADNA_URL/api/admin/users" -o "$RUNNER_TEMP/u.json"
+          curl -fsS -m 120 -b c.txt "$ADNA_URL/api/admin/backup" -o "$RUNNER_TEMP/adna.db"
           curl -s -m 20 -b c.txt -X POST -H 'Content-Type: application/json' -d '{}' "$ADNA_URL/api/auth/logout" -o /dev/null || true
           rm -f c.txt
           node -e '
@@ -44,3 +45,24 @@ jobs:
             console.log(n ? `Zhôd: ${n}` : "Žiadne konto s menom podobným Brejdová/Breidová/Braidová.");
           ' "$RUNNER_TEMP/u.json"
           rm -f "$RUNNER_TEMP/u.json"
+      - name: Hľadanie v celej databáze (sestry v službách, smenách, tržbách, nastaveniach)
+        run: |
+          node --disable-warning=ExperimentalWarning -e '
+            const { DatabaseSync } = require("node:sqlite");
+            const db = new DatabaseSync(process.argv[1], { readOnly: true });
+            const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+            const re = /br[ae][ijy]?d|brejd|braid|breid/;
+            const tabs = db.prepare("SELECT name FROM sqlite_master WHERE type=\x27table\x27").all().map((t) => t.name).filter((t) => t !== "tickets" && t !== "sessions");
+            let n = 0;
+            for (const t of tabs) {
+              const rows = db.prepare(`SELECT * FROM "${t}"`).all();
+              const hits = new Map();
+              for (const r of rows) for (const [k, v] of Object.entries(r)) if (typeof v === "string") {
+                const m = norm(v).match(new RegExp("[a-z]*(" + re.source + ")[a-z]*", "g"));
+                if (m) for (const w of m) { const key = `${k}: ${w}`; hits.set(key, (hits.get(key) || 0) + 1); }
+              }
+              for (const [k, c] of hits) { n++; console.log(`ZHODA v tabuľke ${t}, ${k} (${c}×)`); }
+            }
+            console.log(n ? `Zhôd v databáze: ${n}` : `V databáze (${tabs.length} tabuliek okrem pacientov) sa Brejdová/Breidová/Braidová nenachádza.`);
+          ' "$RUNNER_TEMP/adna.db"
+          rm -f "$RUNNER_TEMP/adna.db"
