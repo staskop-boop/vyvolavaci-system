@@ -198,6 +198,17 @@ async function step(name, fn) { await fn(); passed++; console.log('  ✓ ' + nam
       await admin(`/api/staff/tickets/${k2.id}/call`, { roomId: s.rooms[1].id });
       await page.waitForFunction(() => /Pacient č\. K2 – u sestry/.test(document.querySelector('main').innerText), null, { timeout: 5000 });
     });
+    await step('Po aktualizácii servera sa Prehľad načíta znova sám (2026-12-04)', async () => {
+      await page.evaluate(() => { window.__staraStranka = true; });
+      await page.route('**/api/health', async (route) => {
+        const r = await route.fetch(); const j = await r.json();
+        await route.fulfill({ response: r, json: { ...j, boot: 'nova-verzia-servera' } });
+      });
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForFunction(() => !window.__staraStranka, null, { timeout: 8000 });
+      await page.unroute('**/api/health');
+      await page.waitForSelector('#prihlaseni', { timeout: 8000 });
+    });
     await step('Pri výpadku servera upozornenie s ⚠', async () => {
       await new Promise((r) => { server.once('exit', r); server.kill('SIGKILL'); });
       await page.waitForSelector('.banner.warn', { timeout: 20000 });
