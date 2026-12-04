@@ -49,7 +49,10 @@ function visits(from, to) {
     const direct = es.find((e) => e.type === 'to_doctor' && e.note === 'priamo');
     const doctorStart = two ? [docCallEv?.at, direct?.at].filter(Boolean).sort()[0] || null : calls[0].at;
     const auto = es.find((e) => e.type === 'auto_done');
-    const lastRoomEv = [...es].reverse().find((e) => e.room && ['call', 'recall', 'to_doctor', 'to_nurse', 'to_final', 'final_back'].includes(e.type));
+    let lastRoomEv = [...es].reverse().find((e) => e.room && ['call', 'recall', 'to_doctor', 'to_nurse', 'to_final', 'final_back'].includes(e.type));
+    // 2026-12-04: „Bol u lekára – nevyvolali ho v systéme“ – pacient patrí ambulancii lekára z ukončenia
+    const doneEv = [...es].reverse().find((e) => e.type === 'done');
+    if (two && !doctorStart && !auto && t.status === 'done' && doneEv && String(doneEv.note || '').split(':')[0].trim() === 'zabudla' && doneEv.doctor && doneEv.room) lastRoomEv = doneEv;
     const docEv = [...es].reverse().find((e) => e.doctor && ((e.type === 'call' || e.type === 'recall') && (!e.stage || e.stage === 'doctor') || (e.type === 'to_doctor' && e.note === 'priamo')));
     const nurseEv = [...es].reverse().find((e) => e.nurse && ((e.type === 'call' || e.type === 'recall') && e.stage === 'nurse' || e.type === 'to_doctor'));
     const toDoctor = [...es].reverse().find((e) => e.type === 'to_doctor' || e.type === 'to_nurse');
