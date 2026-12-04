@@ -88,14 +88,14 @@ televízora, diaľkového ovládača, automatického spustenia a samotnej Androi
 * Hlasový oznam čísla (syntéza reči) nie je súčasťou v1 – iba zvukový signál.
 * Komunikácia so serverom je v lokálnej sieti cez HTTP; pre prevádzku cez internet pozri odporúčania v `docs/`.
 
-## Druhá čakáreň – TV 2 (Ambulancia č. 3 a USG)
+## Druhá čakáreň – TV 2 (Ambulancia č. 3 – USG a Ambulancia č. 4)
 
 Od 2. 12. 2026 môže mať systém dve obrazovky. Každá ambulancia má v *Nastavenia → Ambulancie* stĺpec **Obrazovka (TV)**:
-„TV 1“ (Ambulancie č. 1 a 2, doterajšia TV) alebo „TV 2“ (Ambulancia č. 3 a Ambulancia č. 4 – USG).
+„TV 1“ (Ambulancie č. 1 a 2, doterajšia TV) alebo „TV 2“ (Ambulancia č. 3 – USG a Ambulancia č. 4 – výkony, hemoroidy).
 
 * Doterajšia TV ostáva na adrese `/obrazovka/` (nič netreba meniť).
 * Druhá TV otvára `/obrazovka/?tv=2` (v spúšťači na mini PC zmeniť adresu obrazovky).
 * Každá TV ukazuje len svoje ambulancie, ich vyvolania (zvuk a hlas zaznie len na svojej TV) a svoj rad „Nasledujú“.
-* Tlačidlo *Zapnúť druhú čakáreň (Amb. 3 a USG)…* založí/zapne Ambulanciu č. 3 a z „USG pracovisko“ urobí „Ambulancia č. 4 (USG)“ – obe na TV 2.
-* Kiosk (tablet) môže ponúknuť výber „s čím prichádzate“ (*Nastavenia → Kiosk*) – hemoroidy idú na Amb. 3, USG na Amb. 4,
+* Tlačidlo *Zapnúť druhú čakáreň (Amb. 3 USG a Amb. 4)…* z „USG pracovisko“ urobí „Ambulancia č. 3 (USG)“ a založí/zapne Ambulanciu č. 4 – obe na TV 2.
+* Kiosk (tablet) môže ponúknuť výber „s čím prichádzate“ (*Nastavenia → Kiosk*) – hemoroidy idú na Amb. 4, USG na Amb. 3,
   cievni pacienti do spoločného radu Amb. 1 a 2. Kým je výber vypnutý, kiosk má jedno tlačidlo ako doteraz.

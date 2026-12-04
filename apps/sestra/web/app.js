@@ -131,9 +131,55 @@
   };
   const ambPill = (id, name) => (name ? `<span class="amb-pill ${roomColor(id)}">${esc(name)}</span>` : '<span class="amb-pill any">Ktorákoľvek</span>');
 
+  // ---------- 2026-12-04 (Pali): sesterské konto si po prihlásení vyberie ambulanciu, ostatné možnosti potom zmiznú ----------
+  // Platí pre kontá sestier (nie lekár, nie správca). Výber sa pamätá pre konto na tomto zariadení až do odhlásenia.
+  // Výnimka: ambulancie na 2. poschodí (druhá obrazovka – Ambulancia č. 3 (USG) a č. 4) má jedna sestra – prepína medzi nimi.
+  const LS_AMB = 'adna.sestra.ambulancia.';
+  const lockAcc = () => !!S.user && S.user.role !== 'admin' && !S.user.doctorName;
+  function lockedRoom() {
+    if (!lockAcc()) return null;
+    const id = Number(lsGet(LS_AMB + S.user.username));
+    return roomsActive().some((r) => r.id === id) ? id : null;
+  }
+  const needRoomChoice = () => lockAcc() && !!S.staff && roomsActive().length > 1 && lockedRoom() == null;
+  /** Ambulancie, medzi ktorými môže tento počítač prepínať „Vyvolávate do“. */
+  function roomChoices() {
+    const active = roomsActive();
+    const l = lockedRoom();
+    if (l == null) return active;
+    const lr = active.find((r) => r.id === l);
+    return lr.screen === 2 ? active.filter((r) => r.screen === 2) : [lr];
+  }
+  function lockRoom(id) {
+    if (!lockAcc()) return;
+    lsSet(LS_AMB + S.user.username, id == null ? null : String(id));
+  }
+  async function askRoomChoice() {
+    S.askingRoom = true;
+    const active = roomsActive();
+    const pre = active.some((r) => r.id === S.roomId) ? S.roomId : active[0].id;
+    const v = await modal({
+      title: 'V ktorej ambulancii dnes pracujete?',
+      body: `<p>Vyberte svoju ambulanciu. Ostatné potom v ponuke „Vyvolávate do“ zmiznú – zmeníte ju odhlásením a novým prihlásením.</p>
+        <div class="amb-choice" role="radiogroup" aria-label="Ambulancia">${active.map((r) => `<label class="amb-opt ${roomColor(r.id)}"><input type="radio" name="m-amb" value="${r.id}" ${r.id === pre ? 'checked' : ''}>
+          <span>${esc(r.name)}${isClosed(r.id) ? ' – dnes neordinuje' : ''}</span></label>`).join('')}</div>`,
+      okText: 'Pracujem tu', cancelText: 'Neskôr',
+      onOk: (root) => { const c = root.querySelector('input[name=m-amb]:checked'); if (!c) throw new Error('⚠ Vyberte ambulanciu.'); return Number(c.value); },
+    });
+    S.askingRoom = false;
+    S.roomAsked = true;   // „Neskôr“ – do obnovenia stránky sa už nepýta; výber v ponuke ju uzamkne tiež
+    if (v != null) { lockRoom(v); S.roomId = v; S.doctorAsked = false; reportRoom(); }
+    renderQueue();
+  }
+
   function pickRoom() {
     const active = roomsActive();
     if (!active.length) { S.roomId = null; return; }
+    if (lockedRoom() != null) {
+      const ch = roomChoices();
+      if (!ch.some((r) => r.id === S.roomId)) S.roomId = lockedRoom();
+      return;
+    }
     if (S.roomId && active.some((r) => r.id === S.roomId)) return;
     const open = active.filter((r) => !isClosed(r.id));
     if (S.user && S.user.roomId && open.some((r) => r.id === S.user.roomId)) { S.roomId = S.user.roomId; return; }
@@ -380,6 +426,8 @@
   document.getElementById('btn-logout').onclick = async () => {
     const ok = await confirmDialog('Odhlásiť sa?', 'Na tomto počítači bude potrebné znova zadať heslo.', 'Odhlásiť');
     if (!ok) return;
+    lockRoom(null);   // 2026-12-04: po novom prihlásení si sestra vyberie ambulanciu znova
+    S.roomAsked = false;
     try { await api('/api/auth/logout', { body: {} }); } catch {}
     showLogin();
   };
@@ -511,6 +559,7 @@
     const printProblems = st.tickets.filter((t) => (t.status === 'waiting' || t.status === 'called') && t.print && (t.print.status === 'failed' || t.print.status === 'unverified'));
     const now = Date.now();
     const def = Number(lsGet(LS_ROOM));
+    const locked = lockedRoom(), roomSel = roomChoices();   // 2026-12-04: sestra vidí len svoju ambulanciu (2. poschodie: 3 a 4)
     const nurse = !S.user.doctorName;   // lekár pacientov nepridáva, nepresúva ani neruší
 
     const alerts = [];
@@ -707,9 +756,9 @@
           ${nurse && S.roomId && !revHere ? `<button class="btn needs-online" id="btn-shift" ${dis} title="Striedanie smien (napr. ranná → poobedná): uzávierka pokladne so zápisom tržby smeny. Pacienti, tablet aj TV pokračujú ďalej.">🔄 Ukončiť smenu</button>` : ''}
         </div>
         <div class="rb-pick">
-          <label class="lbl" for="room">Zmeniť pracovisko</label>
-          <select id="room">${active.map((r) => `<option value="${r.id}" ${r.id === S.roomId ? 'selected' : ''}>${esc(r.name)}${r.id === def ? ' (predvolená)' : ''}${isClosed(r.id) ? ' – dnes neordinuje' : ''}</option>`).join('')}</select>
-          <label class="check hint"><input type="checkbox" id="room-def" ${S.roomId === def ? 'checked' : ''}> Predvolená pre tento počítač</label>
+          ${roomSel.length > 1 ? `<label class="lbl" for="room">${locked != null ? 'Prepnúť ambulanciu' : 'Zmeniť pracovisko'}</label>
+          <select id="room">${roomSel.map((r) => `<option value="${r.id}" ${r.id === S.roomId ? 'selected' : ''}>${esc(r.name)}${r.id === def ? ' (predvolená)' : ''}${isClosed(r.id) ? ' – dnes neordinuje' : ''}</option>`).join('')}</select>` : `<span class="hint" id="room-locked">Inú ambulanciu vyberiete po odhlásení a novom prihlásení.</span>`}
+          ${locked != null ? '' : `<label class="check hint"><input type="checkbox" id="room-def" ${S.roomId === def ? 'checked' : ''}> Predvolená pre tento počítač</label>`}
           <label class="check hint"><input type="checkbox" id="show-all" ${all ? 'checked' : ''}> Pacienti všetkých pracovísk</label>
           ${nurse && offRooms.length ? `<button type="button" class="btn btn-sm needs-online" data-act="revenue-other" ${dis} title="Pokladňa, kde ešte nebeží vyvolávanie (napr. USG) – len zápis tržby">💶 Tržba pokladne bez vyvolávania</button>` : ''}
         </div>
@@ -754,7 +803,7 @@
     window.scrollTo(0, scroll);
 
     const sel = document.getElementById('room');
-    if (sel) sel.onchange = () => { S.roomId = Number(sel.value); reportRoom(); renderQueue(); };
+    if (sel) sel.onchange = () => { S.roomId = Number(sel.value); if (lockAcc()) lockRoom(S.roomId); reportRoom(); renderQueue(); };
     const defBox = document.getElementById('room-def');
     if (defBox) defBox.onchange = () => { lsSet(LS_ROOM, defBox.checked ? String(S.roomId) : null); renderQueue(); };
     document.getElementById('btn-card').onclick = () => addCard();
@@ -769,7 +818,8 @@
     if (de) de.onclick = () => (de.dataset.step === 'intake' ? endDay() : revenueDialog());
     const bs = document.getElementById('btn-shift');
     if (bs) bs.onclick = () => revenueDialog(null, 'shift');
-    if (!isDoc && (!doctor || !nurseNow) && !closedHere && !off && S.roomId && !S.doctorAsked && !document.getElementById('modal-root').children.length && !S.askingDoctor) askDoctor(true);
+    if (needRoomChoice() && !off && !S.roomAsked && !S.askingRoom && !document.getElementById('modal-root').children.length) askRoomChoice();
+    else if (!needRoomChoice() || S.roomAsked) if (!isDoc && (!doctor || !nurseNow) && !closedHere && !off && S.roomId && !S.doctorAsked && !document.getElementById('modal-root').children.length && !S.askingDoctor) askDoctor(true);
     document.querySelectorAll('[data-pohlad]').forEach((b) => { b.onclick = () => { lsSet(LS_POHLAD + S.user.username, b.dataset.pohlad); renderQueue(); }; });
     document.getElementById('show-all').onchange = (e) => { lsSet(LS_ALL, e.target.checked ? '1' : null); renderQueue(); };
     document.getElementById('btn-next').onclick = () => act(
@@ -2265,7 +2315,7 @@
         ${rooms.map((r) => `<tr data-room="${r.id}"><td><input type="text" class="r-name" value="${esc(r.name)}" maxlength="60" style="width:100%"></td>
           <td><input type="number" class="r-sort" value="${r.sortOrder}" min="0" max="999" style="width:90px"></td>
           <td><select class="r-dir">${[['', 'bez šípky'], ['right', '→ vpravo'], ['left', '← vľavo'], ['straight', '↑ rovno']].map(([v, l]) => `<option value="${v}" ${r.direction === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
-          <td><select class="r-screen">${[[1, 'TV 1 (Amb. 1, 2)'], [2, 'TV 2 (Amb. 3, USG)']].map(([v, l]) => `<option value="${v}" ${(r.screen || 1) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+          <td><select class="r-screen">${[[1, 'TV 1 (Amb. 1, 2)'], [2, 'TV 2 (Amb. 3 USG, Amb. 4)']].map(([v, l]) => `<option value="${v}" ${(r.screen || 1) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
           <td><input type="checkbox" class="r-active" ${r.active ? 'checked' : ''} style="width:20px;height:20px"></td>
           <td class="actions"><button class="btn btn-sm btn-primary" data-room-save="${r.id}">Uložiť</button>
           <button class="btn btn-sm btn-danger" data-room-del="${r.id}">Odstrániť</button></td></tr>`).join('')}
@@ -2273,17 +2323,17 @@
         <form class="row" id="f-room" style="margin-top:14px"><input type="text" id="new-room" placeholder="Nová ambulancia, napr. Ambulancia č. 3" maxlength="60" style="flex:1;min-width:240px">
           <button class="btn btn-primary" type="submit">Pridať</button></form>
         <div class="stack" style="margin-top:14px">
-          <p class="hint"><b>Druhá čakáreň (TV 2):</b> Ambulancia č. 3 (cievna, prioritne hemoroidy) a Ambulancia č. 4 (USG) majú vlastnú obrazovku –
+          <p class="hint"><b>Druhá čakáreň (TV 2):</b> Ambulancia č. 3 (USG) a Ambulancia č. 4 (výkony, prioritne hemoroidy) majú vlastnú obrazovku –
             na mini PC pri druhej TV sa otvára adresa <b>/obrazovka/?tv=2</b>. Ambulancie s „TV 1“ sa ukazujú len na doterajšej TV, s „TV 2“ len na druhej.
             Spoločný pacient (bez ambulancie) patrí k obrazovke ambulancie, z ktorej ho sestra pridala, alebo podľa výberu v kiosku.</p>
-          <div class="row"><button class="btn" type="button" id="btn-second-room">Zapnúť druhú čakáreň (Amb. 3 a USG)…</button>
-            <span class="hint">Založí (alebo zapne) Ambulanciu č. 3 a z „USG pracovisko“ urobí „Ambulancia č. 4 (USG)“ – obe na TV 2.</span></div>
+          <div class="row"><button class="btn" type="button" id="btn-second-room">Zapnúť druhú čakáreň (Amb. 3 USG a Amb. 4)…</button>
+            <span class="hint">Z „USG pracovisko“ urobí „Ambulancia č. 3 (USG)“ a založí (alebo zapne) Ambulanciu č. 4 – obe na TV 2. Kým druhá TV nie je, vyvolanie sa nikde neukáže ani neozve.</span></div>
         </div>
       </section>
 
       <form class="card stack" id="f-kiosk"><h2>Kiosk – s čím pacient prichádza</h2>
         <p class="hint">Keď je výber zapnutý, pacient v kiosku (tablete) namiesto jedného tlačidla ťukne na to, s čím prichádza, a podľa toho ho systém zaradí:
-          do spoločného radu Amb. 1 a 2 (TV 1), na konkrétnu ambulanciu (napr. hemoroidy → Ambulancia č. 3, USG → Ambulancia č. 4) alebo do spoločného radu TV 2.
+          do spoločného radu Amb. 1 a 2 (TV 1), na konkrétnu ambulanciu (napr. USG → Ambulancia č. 3, hemoroidy → Ambulancia č. 4) alebo do spoločného radu TV 2.
           Ak cieľová ambulancia dnes neordinuje alebo v nej nie je zadaný lekár, pacient ide do spoločného radu Amb. 1 a 2. Výber vidí sestra pri čísle pacienta.</p>
         <label class="check"><input type="checkbox" id="k-on" ${s.kiosk && s.kiosk.reasonsEnabled ? 'checked' : ''}> Zapnúť výber v kiosku</label>
         <label class="check"><input type="checkbox" id="k-id" ${s.kiosk && s.kiosk.askId ? 'checked' : ''}> Pred vydaním lístka pýtať identifikátor – posledné 4 číslice rodného čísla</label>
@@ -2526,7 +2576,7 @@
       } catch (e) { handleError(e); }
     }; });
     document.getElementById('btn-second-room').onclick = async () => {
-      const ok = await confirmDialog('Zapnúť druhú čakáreň?', 'Ambulancia č. 3 a Ambulancia č. 4 (USG) sa zapnú a budú sa zobrazovať na druhej TV (adresa /obrazovka/?tv=2). '
+      const ok = await confirmDialog('Zapnúť druhú čakáreň?', 'Ambulancia č. 3 (USG) a Ambulancia č. 4 sa zapnú a budú sa zobrazovať na druhej TV (adresa /obrazovka/?tv=2). '
         + 'Na doterajšej TV ostanú len Ambulancie č. 1 a 2. Dá sa to vrátiť v tabuľke vyššie (Obrazovka / Aktívna).', 'Zapnúť');
       if (!ok) return;
       try { const r = await api('/api/admin/rooms/second-screen', { body: {} }); toast(`Zapnuté: ${r.rooms.map((x) => x.name).join(', ')} – TV 2.`, 'ok'); renderAdmin(); } catch (e) { handleError(e); }

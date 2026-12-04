@@ -727,6 +727,44 @@ const row = (page, table, code) => page.locator(`#${table} tr`, { hasText: code 
     await shot(A, 'sluzby-a-navrhy');
     ok('karta Služby a návrhy: základné služby s časmi, vyhodnotenie agentov, pridanie služby');
 
+    // 11e. (2026-12-04, Pali) sestra si po prihlásení vyberie ambulanciu, ostatné možnosti zmiznú; na 2. poschodí prepína 3 a 4
+    await A.evaluate(async () => {
+      const post = (u, b) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+      await post('/api/admin/rooms/second-screen', {});
+      await post('/api/admin/users', { username: 'sestra3', password: 'Heslo-sestry-03' });
+    });
+    const ctxC = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'sk-SK' });
+    const C = await ctxC.newPage();
+    C.on('pageerror', (e) => errors.push(String(e)));
+    await C.goto(URL_BASE + '/sestra/');
+    await C.fill('#un', 'sestra3'); await C.fill('#pw', 'Heslo-sestry-03'); await C.click('#login-btn');
+    await C.locator('.modal', { hasText: 'V ktorej ambulancii dnes pracujete?' }).waitFor();
+    assert.deepEqual(await C.locator('.amb-opt').allInnerTexts(), ['Ambulancia č. 1', 'Ambulancia č. 2', 'Ambulancia č. 3 (USG)', 'Odberová miestnosť', 'Ambulancia č. 4']);
+    await shot(C, '30-vyber-ambulancie');
+    await C.locator('.amb-opt', { hasText: 'Ambulancia č. 4' }).click();
+    await C.click('#m-ok');
+    await C.locator('#room-name', { hasText: 'Ambulancia č. 4' }).waitFor();
+    assert.deepEqual(await C.locator('#room option').allInnerTexts(), ['Ambulancia č. 3 (USG)', 'Ambulancia č. 4'], '2. poschodie: len 3 a 4');
+    await C.selectOption('#room', { label: 'Ambulancia č. 3 (USG)' });
+    await C.locator('#room-name', { hasText: 'Ambulancia č. 3 (USG)' }).waitFor();
+    await C.reload();
+    await C.locator('#room-name', { hasText: 'Ambulancia č. 3 (USG)' }).waitFor();
+    assert.equal(await C.locator('.modal', { hasText: 'V ktorej ambulancii' }).count(), 0, 'po obnovení sa už nepýta');
+    if (await C.locator('#m-doc').count()) await C.click('#m-cancel');
+    await C.click('#btn-logout'); await C.click('#m-ok');
+    await C.locator('#pw').waitFor();
+    await C.fill('#un', 'sestra3'); await C.fill('#pw', 'Heslo-sestry-03'); await C.click('#login-btn');
+    await C.locator('.modal', { hasText: 'V ktorej ambulancii dnes pracujete?' }).waitFor();
+    await C.locator('.amb-opt', { hasText: 'Ambulancia č. 1' }).click();
+    await C.click('#m-ok');
+    await C.locator('#room-name', { hasText: 'Ambulancia č. 1' }).waitFor();
+    assert.equal(await C.locator('#room').count(), 0, 'Amb. 1: iné ambulancie v ponuke nie sú');
+    await C.locator('#room-locked').waitFor();
+    await shot(C, '31-ambulancia-uzamknuta');
+    await ctxC.close();
+    assert.ok(await A.locator('#room').count() === 0 || (await A.locator('#room option').count()) > 2, 'správca vidí všetky ambulancie');
+    ok('sestra si po prihlásení vyberie ambulanciu, ostatné zmiznú; na Amb. 3 (USG) a 4 prepína medzi nimi; odhlásenie výber zruší');
+
     // 12. ukončenie dňa s potvrdením
     await A.click('.tab[data-view=admin]');
     await A.click('#btn-close-day');
