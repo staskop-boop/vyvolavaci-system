@@ -599,3 +599,10 @@ tr:has(.off-pill) td.code { color: #6b6b6b; }
 tr.rv-day td { background: #f6f6f6; border-top: 2px solid #ddd; }
 tr.rv-room td:first-child { padding-left: 22px; }
 tr.rv-sum td { border-top: 2px solid #111; }
+
+/* 2026-12-04: výber ambulancie sestry po prihlásení */
+.amb-choice { display: grid; gap: 8px; margin-top: 10px; }
+.amb-opt { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 2px solid #ddd; border-radius: 10px; font-weight: 700; font-size: 17px; cursor: pointer; }
+.amb-opt input { width: 20px; height: 20px; }
+.amb-opt:has(input:checked) { border-color: #c8102e; background: #fff5f6; }
+#room-locked { font-size: 13px; }

@@ -67,7 +67,7 @@ const DEFAULT_SETTINGS = {
   },
   ticketInstruction: 'Posaďte sa, prosím, a sledujte obrazovku v čakárni.',
   // 2026-12-02 (Pali): kiosk – pacient si vyberie, s čím prichádza, a podľa toho ide do radu ambulancií 1 a 2 (obrazovka 1),
-  // na Ambulanciu č. 3 (hemoroidy) alebo na USG (obrazovka 2). Kým je reasonsEnabled vypnuté, kiosk funguje ako doteraz.
+  // na Ambulanciu č. 4 (hemoroidy) alebo na Ambulanciu č. 3 – USG (obrazovka 2). Kým je reasonsEnabled vypnuté, kiosk funguje ako doteraz.
   // target: 'tv:1' / 'tv:2' = spoločný rad danej obrazovky, 'room:<id>' = konkrétna ambulancia, 'name:<časť názvu>' = ambulancia podľa názvu.
   // Ak cieľová ambulancia dnes neordinuje (alebo nie je zapnutá), pacient ide do spoločného radu obrazovky 1.
   kiosk: {
@@ -80,7 +80,7 @@ const DEFAULT_SETTINGS = {
       { id: 'nohy', label: 'Opuchy, bolesti alebo kŕče nôh', target: 'tv:1' },
       { id: 'rana', label: 'Rana alebo vred na nohe', target: 'tv:1' },
       { id: 'kontrola', label: 'Kontrola po zákroku', target: 'tv:1' },
-      { id: 'hemoroidy', label: 'Hemoroidy', target: 'name:Ambulancia č. 3' },
+      { id: 'hemoroidy', label: 'Hemoroidy', target: 'name:Ambulancia č. 4' },
       { id: 'usg', label: 'Ultrazvukové vyšetrenie (USG)', target: 'name:USG' },
       { id: 'ine', label: 'Iné – poradí sestra', target: 'tv:1' },
     ],
@@ -1005,24 +1005,24 @@ class Store extends EventEmitter {
     return this.getRoom(r.id);
   }
   /**
-   * 2026-12-02 (Pali): „Zapnúť druhú čakáreň“ – Ambulancia č. 3 a Ambulancia č. 4 (USG) na druhej obrazovke (TV 2).
-   * Ambulancia č. 3 sa založí (alebo zapne), z existujúceho „USG pracovisko“ sa stane „Ambulancia č. 4 (USG)“.
-   * Opakované spustenie nič nepokazí. História ostáva (mení sa len názov, obrazovka a príznak aktívna).
+   * 2026-12-02 (Pali): „Zapnúť druhú čakáreň“ – ambulancie 2. poschodia na druhej obrazovke (TV 2).
+   * 2026-12-04 (Pali): číslovanie – Ambulancia č. 3 = USG (z existujúceho „USG pracovisko“ sa stane „Ambulancia č. 3 (USG)“),
+   * Ambulancia č. 4 = výkony vrátane hemoroidov (založí sa alebo zapne).
+   * Opakované spustenie nič nepokazí. História ostáva (mení sa len názov, obrazovka, poradie a príznak aktívna).
    */
   enableSecondScreen() {
     const out = tx(this.db, () => {
       const all = this.db.prepare('SELECT * FROM rooms ORDER BY sort_order, id').all();
       const max = all.reduce((m, r) => Math.max(m, r.sort_order), 0);
-      const find = (re) => all.find((r) => re.test(r.name));
-      const a3 = find(/ambulancia\s*č?\.?\s*3\b/i);
-      const usg = find(/ambulancia\s*č?\.?\s*4\b/i) || find(/USG/i);
-      // poradie na TV 2: najprv Ambulancia č. 3, potom USG
-      const s3 = a3 ? a3.sort_order : max + 1;
-      if (a3) this.db.prepare('UPDATE rooms SET active = 1, screen = 2 WHERE id = ?').run(a3.id);
-      else this.db.prepare("INSERT INTO rooms (name, sort_order, active, screen, direction) VALUES ('Ambulancia č. 3', ?, 1, 2, '')").run(s3);
-      if (usg) this.db.prepare(`UPDATE rooms SET name = CASE WHEN name LIKE '%Ambulancia%4%' THEN name ELSE 'Ambulancia č. 4 (USG)' END, active = 1, screen = 2,
-        sort_order = MAX(sort_order, ?) WHERE id = ?`).run(s3 + 1, usg.id);
-      else this.db.prepare("INSERT INTO rooms (name, sort_order, active, screen, direction) VALUES ('Ambulancia č. 4 (USG)', ?, 1, 2, '')").run(s3 + 1);
+      const usg = all.find((r) => /USG/i.test(r.name)) || all.find((r) => /ambulancia\s*č?\.?\s*3\b/i.test(r.name));
+      const a4 = all.find((r) => r !== usg && /ambulancia\s*č?\.?\s*4\b/i.test(r.name));
+      // poradie: Ambulancia č. 3 (USG), potom Ambulancia č. 4
+      const s3 = usg ? Math.max(usg.sort_order, 3) : max + 1;
+      if (usg) this.db.prepare(`UPDATE rooms SET name = CASE WHEN name LIKE '%Ambulancia%3%' THEN name ELSE 'Ambulancia č. 3 (USG)' END, active = 1, screen = 2,
+        sort_order = ? WHERE id = ?`).run(s3, usg.id);
+      else this.db.prepare("INSERT INTO rooms (name, sort_order, active, screen, direction) VALUES ('Ambulancia č. 3 (USG)', ?, 1, 2, '')").run(s3);
+      if (a4) this.db.prepare('UPDATE rooms SET active = 1, screen = 2, sort_order = MAX(sort_order, ?) WHERE id = ?').run(s3 + 1, a4.id);
+      else this.db.prepare("INSERT INTO rooms (name, sort_order, active, screen, direction) VALUES ('Ambulancia č. 4', ?, 1, 2, '')").run(s3 + 1);
       return this.listRooms({ activeOnly: true, screen: 2 });
     });
     log.info('Druhá čakáreň zapnutá', { rooms: out.map((r) => r.name).join(', ') });

@@ -1,5 +1,5 @@
 'use strict';
-// 2026-12-02 (Pali): Ambulancia č. 3 (prioritne hemoroidy) a Ambulancia č. 4 (USG) s vlastnou TV a výberom v kiosku.
+// 2026-12-02 (Pali), číslovanie 2026-12-04: Ambulancia č. 3 (USG) a Ambulancia č. 4 (výkony, prioritne hemoroidy) s vlastnou TV a výberom v kiosku.
 // Kým sa druhá čakáreň nezapne, všetko funguje ako doteraz (overuje aj zvyšok testov).
 const test = require('node:test');
 const assert = require('node:assert');
@@ -44,7 +44,7 @@ test('druhá čakáreň: Amb. 3 a USG na TV 2, výber v kiosku', async (t) => {
   await t.test('zapnutie druhej čakárne: Amb. 3 a Amb. 4 (USG) na TV 2', async () => {
     const r = await admin.post('/api/admin/rooms/second-screen', {});
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.deepEqual(r.data.rooms.map((x) => x.name).sort(), ['Ambulancia č. 3', 'Ambulancia č. 4 (USG)']);
+    assert.deepEqual(r.data.rooms.map((x) => x.name).sort(), ['Ambulancia č. 3 (USG)', 'Ambulancia č. 4']);
     // opakované zapnutie nič nezdvojí
     await admin.post('/api/admin/rooms/second-screen', {});
     rooms = (await admin.get('/api/admin/rooms')).data.rooms;
@@ -53,11 +53,11 @@ test('druhá čakáreň: Amb. 3 a USG na TV 2, výber v kiosku', async (t) => {
     const d1 = (await kiosk.get('/api/display/state')).data;
     assert.deepEqual(d1.rooms.map((x) => x.name), [a1.name, a2.name], 'TV 1 ukazuje len Amb. 1 a 2');
     const d2 = (await kiosk.get('/api/display/state?tv=2')).data;
-    assert.deepEqual(d2.rooms.map((x) => x.name), ['Ambulancia č. 3', 'Ambulancia č. 4 (USG)']);
+    assert.deepEqual(d2.rooms.map((x) => x.name), ['Ambulancia č. 3 (USG)', 'Ambulancia č. 4']);
   });
 
   await t.test('kiosk: hemoroidy na Amb. 3, USG na Amb. 4, varixy do radu Amb. 1 a 2', async () => {
-    const a3 = rooms.find((x) => x.name === 'Ambulancia č. 3');
+    const a3 = rooms.find((x) => x.name === 'Ambulancia č. 4');
     const usg = rooms.find((x) => /USG/.test(x.name));
     let r = await admin.put('/api/admin/settings', { kiosk: { reasonsEnabled: true } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
@@ -97,7 +97,7 @@ test('druhá čakáreň: Amb. 3 a USG na TV 2, výber v kiosku', async (t) => {
   });
 
   await t.test('vyvolanie: Amb. 1 nevolá pacientov druhej čakárne, vyvolanie zaznie len na svojej TV', async () => {
-    const a3 = rooms.find((x) => x.name === 'Ambulancia č. 3');
+    const a3 = rooms.find((x) => x.name === 'Ambulancia č. 4');
     // spoločný pacient TV 2 (pridala sestra z Amb. 3 ako „ktorákoľvek“)
     let r = await admin.post('/api/staff/cards', { cardNo: 'K2', plannedTime: '07:00', roomId: null, screen: 2 });
     assert.equal(r.status, 201, JSON.stringify(r.data));

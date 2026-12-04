@@ -248,10 +248,10 @@ async function step(name, fn) {
   });
 
   // 2026-12-02 (Pali): kiosk s výberom „s čím prichádzate“ – hemoroidy idú na Amb. 3, USG na Amb. 4 (druhá TV)
-  await step('kiosk s výberom: hemoroidy → Ambulancia č. 3, tlačidlá namiesto „Prihlásiť sa“', async () => {
+  await step('kiosk s výberom: hemoroidy → Ambulancia č. 4, tlačidlá namiesto „Prihlásiť sa“', async () => {
     await api('PUT', '/api/admin/settings', { printer: { enabled: false } });
     await api('POST', '/api/admin/rooms/second-screen', {});
-    const a3 = (await api('GET', '/api/admin/rooms')).rooms.find((r) => r.name === 'Ambulancia č. 3');
+    const a3 = (await api('GET', '/api/admin/rooms')).rooms.find((r) => r.name === 'Ambulancia č. 4');
     await api('POST', `/api/staff/rooms/${a3.id}/doctor`, { name: 'MUDr. Test Tri' });
     await api('PUT', '/api/admin/settings', { kiosk: { reasonsEnabled: true } });
     await page.goto(BASE + '/tablet/');
