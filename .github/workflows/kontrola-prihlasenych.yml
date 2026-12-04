@@ -1,0 +1,23 @@
+# Dočasné (2026-12-04): kto je práve prihlásený v Sestre – kontá a ambulancie počítačov (bez mien). Len čítanie.
+name: Kontrola prihlásených
+on:
+  push:
+    branches: ['claude/kontrola-prihlasenych-1796371393']
+permissions: { contents: read }
+jobs:
+  k:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env: { ADNA_URL: 'https://vyvolavaci.adna.sk', HESLO: '${{ secrets.ADNA_NOVE_HESLO }}' }
+    steps:
+      - run: |
+          set -e
+          jq -cn --arg p "$HESLO" '{username:"admin", password:$p, deviceLabel:"Prehľad (kontrola GitHub)"}' | curl -fsS -m 30 -c c.txt -H 'Content-Type: application/json' -d @- "$ADNA_URL/api/auth/login" -o /dev/null
+          T=$(awk '$6=="adna_session"{print $7}' c.txt); echo "::add-mask::$T"
+          curl -fsS -m 30 -b c.txt "$ADNA_URL/api/staff/state" -o s.json
+          curl -fsS -m 30 -b c.txt "$ADNA_URL/api/admin/users" -o u.json
+          curl -s -m 20 -b c.txt -X POST -H 'Content-Type: application/json' -d '{}' "$ADNA_URL/api/auth/logout" -o /dev/null || true
+          echo "Ambulancie:"; jq -r '.rooms[] | "  \(.id) \(.name) active=\(.active)"' s.json
+          echo "Prihlásení (online):"; jq -r '.online[] | "  konto=\(if .kind=="room" or .kind=="admin" then .username else "(osobné)" end) druh=\(.kind) amb=\(.roomId) zariadenie=\(.device) od=\(.since)"' s.json
+          echo "Kontá ambulancií:"; jq -r '.users[] | select(.doctorName==null and .nurseName==null) | "  \(.username) amb=\(.roomName) aktívne=\(.active)"' u.json
+          rm -f s.json u.json c.txt
